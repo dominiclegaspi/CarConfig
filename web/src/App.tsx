@@ -45,7 +45,7 @@ export function App() {
         )}
       </header>
 
-      <main className="app-main">
+      <main className={screen === "landing" ? "app-main app-main-full" : "app-main"}>
         {screen === "landing" && (
           <Landing onStartWizard={() => setScreen("wizard")} onStartChat={() => setScreen("chat")} />
         )}

@@ -1,3 +1,5 @@
+import { HeroScene } from "./HeroScene";
+
 export function Landing({
   onStartWizard,
   onStartChat,
@@ -6,16 +8,18 @@ export function Landing({
   onStartChat: () => void;
 }) {
   return (
-    <div className="landing">
-      <div className="landing-hero">
-        <p className="eyebrow">Explainable vehicle recommendation engine</p>
+    <div className="hero">
+      <HeroScene />
+      <div className="hero-vignette" />
+
+      <div className="hero-content">
+        <p className="hero-eyebrow">Explainable vehicle recommendation engine</p>
         <h1>Find the car that actually fits you.</h1>
-        <p className="lede">
-          Answer a few questions (or just describe what you want), and a deterministic weighted-scoring
-          engine ranks real vehicles against your priorities &mdash; with the exact reasoning behind every
-          match, and real search links to live inventory near you.
+        <p className="hero-lede">
+          Answer a few questions — or just describe what you want — and a weighted-scoring engine ranks real
+          vehicles against your priorities, with the exact reasoning behind every match and live listings near you.
         </p>
-        <div className="landing-actions">
+        <div className="hero-actions">
           <button className="btn btn-primary" onClick={onStartWizard}>
             Answer guided questions
           </button>
@@ -23,8 +27,9 @@ export function Landing({
             Describe what you want
           </button>
         </div>
-        <p className="landing-footnote">
-          150 current-generation vehicles &middot; no account, no tracking, nothing sent to a paid API by default
+        <p className="hero-footnote">
+          <b>150</b> current-generation vehicles &middot; no account, no tracking, nothing sent to a paid API by
+          default
         </p>
       </div>
     </div>
