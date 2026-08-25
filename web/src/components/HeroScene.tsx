@@ -27,9 +27,13 @@ function clamp(v: number, a: number, b: number) {
 // ---------------------------------------------------------------- canvas sizing
 function ensureSize(canvas: HTMLCanvasElement & { _bw?: number; _bh?: number }) {
   const rect = canvas.getBoundingClientRect();
-  const dpr = clamp(window.devicePixelRatio || 1, 1, 2);
   const w = Math.max(1, Math.round(rect.width));
   const h = Math.max(1, Math.round(rect.height));
+  // a wide desktop window at devicePixelRatio 2 is 4x the backing-store pixels
+  // of the same window at 1x — cap more aggressively once the canvas gets wide,
+  // since the ambient background doesn't need retina sharpness to read well
+  const maxDpr = w > 900 ? 1.4 : 2;
+  const dpr = clamp(window.devicePixelRatio || 1, 1, maxDpr);
   const bw = Math.round(w * dpr);
   const bh = Math.round(h * dpr);
   if (canvas._bw !== bw || canvas._bh !== bh) {
@@ -764,16 +768,15 @@ function drawSkyline(ctx: Ctx, w: number, gY: number, scroll: number, frame: num
       const idx = Math.abs(Math.floor(px / 384)) % NEON_SIGNS.length;
       const sign = NEON_SIGNS[idx];
       const flick = idx === 2 ? 0.55 + 0.45 * Math.sin(frame * 0.4) : 1;
+      // one glow pass, not two — shadowBlur is one of the pricier canvas ops
+      // and a second larger-radius pass added little visually for 2x the cost
       ctx.save();
       ctx.font = "700 15px 'Archivo', sans-serif";
       ctx.textBaseline = "middle";
       ctx.globalAlpha = 0.85 * flick;
       ctx.fillStyle = sign.color;
       ctx.shadowColor = sign.color;
-      ctx.shadowBlur = 18;
-      ctx.fillText(sign.text, px + 24, gY - 96);
-      ctx.shadowBlur = 34;
-      ctx.globalAlpha = 0.35 * flick;
+      ctx.shadowBlur = 16;
       ctx.fillText(sign.text, px + 24, gY - 96);
       ctx.restore();
     });
@@ -808,12 +811,18 @@ function makeNight() {
     ctx.fillStyle = "#0c0a10";
     ctx.fillRect(0, gY, w, h - gY);
 
+    // Mirrored skyline for the wet-road reflection. This used to run through
+    // ctx.filter = 'blur(...)' for softness, but canvas filter blur is one
+    // of the most expensive operations in Chromium's software rasterizer —
+    // applied to a full-width region every frame it was the single biggest
+    // contributor to this scene lagging on a large desktop canvas. Low alpha
+    // plus the tint gradient right below reads as "reflection" well enough
+    // without it.
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, gY, w, h - gY);
     ctx.clip();
-    ctx.globalAlpha = 0.3;
-    if ("filter" in ctx) ctx.filter = "blur(2.5px)";
+    ctx.globalAlpha = 0.22;
     ctx.translate(0, gY * 2);
     ctx.scale(1, -1);
     drawSkyline(ctx, w, gY, state.scroll * 0.35, frame, true);
@@ -895,6 +904,7 @@ export function HeroScene() {
     useRef<HTMLCanvasElement | null>(null),
   ];
   const [active, setActive] = useState(0);
+  const activeRef = useRef(0);
 
   useEffect(() => {
     const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -902,18 +912,24 @@ export function HeroScene() {
     let frame = 0;
     let rafId = 0;
 
+    // Only the on-screen scene is ever drawn. The other three sit idle —
+    // each scene keeps its own scroll/particle state in a closure, so it
+    // simply resumes from wherever it left off next time it's active,
+    // with no visible discontinuity (it's fading in from scratch anyway).
+    // Rendering all four every frame regardless of visibility was the
+    // main cause of this being slow on a large desktop canvas: 4x the
+    // fill-rate work for 3 layers nobody can see.
     function tick() {
       frame++;
-      canvasRefs.forEach((ref, i) => {
-        const canvas = ref.current;
-        if (!canvas) return;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
+      const i = activeRef.current;
+      const canvas = canvasRefs[i].current;
+      const ctx = canvas && canvas.getContext("2d");
+      if (canvas && ctx) {
         const size = ensureSize(canvas);
         ctx.save();
         renderers[i](ctx, size.w, size.h, frame);
         ctx.restore();
-      });
+      }
       if (!reduced) rafId = requestAnimationFrame(tick);
     }
     tick();
@@ -921,7 +937,11 @@ export function HeroScene() {
     let intervalId: number | undefined;
     if (!reduced) {
       intervalId = window.setInterval(() => {
-        setActive((prev) => (prev + 1) % SCENES.length);
+        setActive((prev) => {
+          const next = (prev + 1) % SCENES.length;
+          activeRef.current = next;
+          return next;
+        });
       }, 7500);
     }
 
