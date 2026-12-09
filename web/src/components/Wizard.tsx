@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
+import { RoadProgress } from "./RoadProgress";
 import type { Preferences, PriorityKey } from "../types";
 import {
   PRIORITY_OPTIONS,
@@ -43,13 +44,9 @@ export function Wizard({ preferences, onChange, onComplete, onBack }: WizardProp
 
   return (
     <div className="wizard">
-      <div className="wizard-progress" role="progressbar" aria-valuemin={1} aria-valuemax={TOTAL_STEPS} aria-valuenow={step + 1}>
-        {Array.from({ length: TOTAL_STEPS }, (_, i) => (
-          <i key={i} className={i <= step ? "on" : ""} />
-        ))}
-      </div>
+      <RoadProgress step={step} total={TOTAL_STEPS} />
       <p className="wizard-step-count">
-        Step {step + 1} / {TOTAL_STEPS}
+        {step + 1} of {TOTAL_STEPS}
       </p>
 
       {step === 0 && (
