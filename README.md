@@ -71,6 +71,38 @@ already a small pure-ish function; see "Migrating to Next.js" below.
                      seeded from data/vehicles.json)
 ```
 
+## UI design system
+
+The frontend is styled as a retro arcade / outrun title screen. The rules
+are deliberately small so the whole app stays consistent:
+
+- **One typeface:** Jersey 15 (SIL OFL), self-hosted in `public/fonts/`,
+  single weight. Chosen over Pixelify Sans because capital C and O were
+  hard to tell apart at small sizes.
+- **One palette:** 13 colours defined as CSS variables at the top of
+  `web/src/styles.css`. The hero canvas (`HeroScene.tsx`) uses the same
+  hex values, so the animation and the chrome always match.
+
+  | Role | Variable | Hex |
+  |------|----------|-----|
+  | Primary action | `--mag` | `#ff3d9a` |
+  | Selected / accent | `--yel` | `#ffd23f` |
+  | Links, good scores | `--cyan` | `#3de7ff` |
+  | Warning | `--org` | `#ff8a3d` |
+  | Panels | `--n1` / `--n2` / `--n3` | `#1d1040` / `#2a1659` / `#3d1f7a` |
+  | Background | `--ink` / `--void` | `#120a2a` / `#0a0618` |
+
+- **Chrome rules:** square corners, 4px solid borders, hard offset shadows,
+  no gradients, blur or emoji.
+- **Landing animation:** `HeroScene.tsx` draws four looping scenes into a
+  low-resolution canvas with whole-pixel rectangles, then scales it up with
+  `image-rendering: pixelated`. Sky bands are joined with Bayer dithering and
+  the loop runs at a fixed 30 fps (and not at all under
+  `prefers-reduced-motion`).
+
+To restyle the app, change the variables in `:root`; to change a scene,
+edit its `make*` function in `HeroScene.tsx`.
+
 ## The algorithm (the interesting part)
 
 `server/lib/scoring.ts` implements the pipeline:
@@ -274,6 +306,8 @@ web/
                         no external state library — preferences/results are
                         lifted state in App.tsx)
   build.js              esbuild bundling script (no webpack/Vite config)
+public/
+  fonts/                Self-hosted Jersey 15 (see "UI design system")
 data/
   vehicles.json          150-vehicle curated dataset (2026 model year,
                          pricing grounded against August 2026 market research)
