@@ -3,7 +3,7 @@ import type { ScoredVehicle, Preferences } from "../types";
 import { ScoreBar } from "./ScoreBar";
 import { fetchListings, type ListingLink } from "../api";
 
-const MEDALS = ["🥇", "🥈", "🥉"];
+const RANK_LABELS = ["1ST", "2ND", "3RD"];
 
 export function ResultCard({
   sv,
@@ -40,7 +40,9 @@ export function ResultCard({
     <div className="result-card">
       <div className="result-card-header">
         <div className="result-card-title">
-          {rank < 3 && <span className="medal">{MEDALS[rank]}</span>}
+          <span className={`medal ${rank < 3 ? `rank-${rank + 1}` : "rank-n"}`}>
+            {rank < 3 ? RANK_LABELS[rank] : `#${rank + 1}`}
+          </span>
           <div>
             <h3>
               {v.year} {v.make} {v.model}
@@ -51,17 +53,17 @@ export function ResultCard({
           </div>
         </div>
         <div className="match-score">
-          <div className="match-score-ring">{Math.round(sv.matchScore)}</div>
-          <span>match</span>
+          <div className="match-score-ring">{String(Math.round(sv.matchScore)).padStart(2, "0")}</div>
+          <span>score</span>
         </div>
       </div>
 
       <ul className="reasons-list">
         {sv.reasons.map((r, i) => (
-          <li key={i}>✓ {r}</li>
+          <li key={i}>{r}</li>
         ))}
         {sv.tradeoffs.map((t, i) => (
-          <li key={`t${i}`} className="tradeoff">△ {t}</li>
+          <li key={`t${i}`} className="tradeoff">{t}</li>
         ))}
       </ul>
 
@@ -98,7 +100,7 @@ export function ResultCard({
           Compare
         </label>
         <button className="btn btn-secondary sm" onClick={loadListings} type="button">
-          {loadingListings ? "Loading…" : "See available listings"}
+          {loadingListings ? "Loading" : "See available listings"}
         </button>
       </div>
 
@@ -106,7 +108,7 @@ export function ResultCard({
         <div className="listing-links">
           {listings.map((l) => (
             <a key={l.site} href={l.url} target="_blank" rel="noopener noreferrer">
-              {l.label} ↗
+              {l.label}
             </a>
           ))}
         </div>

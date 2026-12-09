@@ -33,7 +33,7 @@ export function Results({
           {data.relaxedConstraints.length > 0 && (
             <div className="relaxed-note">
               {data.relaxedConstraints.map((r, i) => (
-                <p key={i}>ℹ️ {r}</p>
+                <p key={i}>{r}</p>
               ))}
             </div>
           )}
@@ -45,7 +45,7 @@ export function Results({
 
       {compareIds.length >= 2 && (
         <button className="btn btn-primary compare-cta" onClick={() => setShowCompare(true)} type="button">
-          Compare {compareIds.length} selected →
+          Compare {compareIds.length} selected
         </button>
       )}
 

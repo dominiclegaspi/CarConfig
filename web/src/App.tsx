@@ -98,7 +98,7 @@ export function App() {
         {loading && (
           <div className="loading-overlay">
             <div className="spinner" />
-            <p>Scoring candidates…</p>
+            <p>Scoring candidates</p>
           </div>
         )}
         {error && <div className="error-banner">{error}</div>}
