@@ -340,60 +340,70 @@ interface CarSpec {
   mirror: [number, number];
   head: [number, number]; // x, y of headlight
   tailY: number;
+  sillY: number; // height of the sill line
 }
 
+// Proportions come from the real cars, at one shared scale of 20 mm per unit:
+//   roadster = Mazda MX-5 (3915 long, 2310 wheelbase, 1230 high, 195/50R16)
+//   coupe    = Toyota GR86 (4265 long, 2575 wheelbase, 1310 high, 215/45R17)
+//   gt       = Porsche 911 Carrera, 992 (4519 long, 2450 wheelbase, 1289 high)
+//   truck    = Toyota Tacoma double cab, 5 ft bed (5410 long, 3350 wheelbase, 1877 high)
 const rawCars: Record<CarType, CarSpec> = {
+  roadster: {
+    L: 196,
+    body: [[8, 7], [0, 20], [1, 31], [8, 36], [40, 37], [70, 37], [84, 39], [95, 37], [97, 52], [101, 53], [112, 39], [132, 37], [156, 34], [178, 30], [191, 23], [195, 15], [191, 8], [170, 7], [30, 7]],
+    glass: [[98, 50], [101, 51], [110, 40], [103, 40]],
+    belt: 38,
+    wheels: [[39, 15], [154, 15]],
+    pillar: 0,
+    doors: [[80, 78], [120, 122]],
+    handle: 100,
+    mirror: [106, 44],
+    head: [182, 17],
+    tailY: 22,
+    sillY: 13,
+  },
   coupe: {
-    L: 220,
-    body: [[3, 16], [0, 28], [4, 42], [22, 47], [58, 49], [84, 74], [100, 80], [140, 81], [166, 66], [186, 54], [208, 48], [219, 36], [219, 22], [212, 14], [196, 13], [30, 13]],
-    glass: [[88, 53], [100, 76], [138, 77], [160, 62], [174, 53]],
-    belt: 52,
-    wheels: [[46, 19], [172, 19]],
-    pillar: 126,
-    doors: [[84, 80], [112, 134]],
-    handle: 116,
-    mirror: [166, 62],
-    head: [206, 36],
-    tailY: 34,
+    L: 213,
+    body: [[8, 7], [0, 18], [1, 33], [8, 43], [22, 46], [34, 48], [60, 57], [84, 64], [102, 65], [122, 63], [140, 54], [153, 44], [168, 42], [188, 37], [205, 30], [212, 22], [210, 11], [200, 7], [172, 6.5], [44, 6.5]],
+    glass: [[78, 48], [92, 62], [120, 61], [144, 48]],
+    belt: 46,
+    wheels: [[43, 16], [172, 16]],
+    pillar: 114,
+    doors: [[74, 72], [142, 146]],
+    handle: 118,
+    mirror: [144, 52],
+    head: [199, 22],
+    tailY: 26,
+    sillY: 13,
   },
   gt: {
-    L: 240,
-    body: [[3, 15], [0, 26], [3, 38], [18, 45], [62, 49], [104, 66], [132, 75], [172, 74], [200, 58], [228, 48], [239, 36], [238, 20], [230, 13], [210, 12], [30, 12]],
-    glass: [[108, 53], [134, 72], [170, 71], [194, 55]],
-    belt: 52,
-    wheels: [[52, 20], [190, 20]],
-    pillar: 152,
-    doors: [[104, 62], [136, 160]],
-    handle: 138,
-    mirror: [184, 63],
-    head: [227, 34],
-    tailY: 36,
-  },
-  roadster: {
-    L: 212,
-    body: [[4, 16], [0, 28], [4, 40], [30, 44], [98, 47], [112, 63], [123, 66], [133, 48], [170, 45], [200, 38], [211, 28], [209, 18], [202, 13], [188, 12], [24, 12]],
-    glass: [[111, 49], [122, 64], [130, 49]],
-    belt: 46,
-    wheels: [[44, 18], [166, 18]],
+    L: 226,
+    body: [[9, 6], [0, 20], [2, 38], [9, 48], [26, 51], [56, 58], [90, 64], [118, 65], [138, 60], [150, 51], [162, 43], [182, 40], [205, 35], [220, 27], [226, 17], [222, 9], [212, 6], [190, 6], [60, 6]],
+    glass: [[92, 48], [108, 62], [134, 60], [152, 49]],
+    belt: 47,
+    wheels: [[54, 17.5], [176, 17.5]],
     pillar: 0,
-    doors: [[100, 96], [144, 150]],
+    doors: [[90, 86], [152, 156]],
     handle: 128,
-    mirror: [122, 60],
-    head: [199, 33],
-    tailY: 32,
+    mirror: [148, 52],
+    head: [212, 20],
+    tailY: 30,
+    sillY: 12,
   },
   truck: {
-    L: 252,
-    body: [[0, 22], [0, 58], [8, 61], [100, 61], [106, 62], [112, 92], [124, 100], [168, 100], [186, 84], [198, 66], [234, 62], [250, 52], [251, 30], [244, 15], [228, 14], [20, 14]],
-    glass: [[116, 66], [122, 95], [166, 95], [184, 78], [186, 66]],
-    belt: 62,
-    wheels: [[48, 23], [204, 23]],
-    pillar: 146,
-    doors: [[112, 116], [172, 170]],
+    L: 270,
+    body: [[6, 13], [0, 24], [0, 60], [5, 62], [76, 62], [82, 63], [86, 90], [92, 95], [160, 95], [168, 93], [196, 66], [204, 63], [250, 60], [264, 55], [270, 46], [270, 28], [264, 19], [256, 12], [240, 11.5], [60, 11.5]],
+    glass: [[92, 66], [94, 91], [158, 91], [170, 89], [190, 68], [190, 66]],
+    belt: 64,
+    wheels: [[50, 20], [217.5, 20]],
+    pillar: 130,
+    doors: [[96, 94], [172, 176]],
     handle: 150,
-    mirror: [186, 80],
-    head: [238, 44],
+    mirror: [190, 72],
+    head: [256, 36],
     tailY: 44,
+    sillY: 20,
   },
 };
 
@@ -465,28 +475,20 @@ function drawCar(ctx: Ctx, type: CarType, col: CarCol, cx: number, gy: number, s
 
   // type-specific parts
   if (type === "roadster") {
-    disc(ctx, x0 + 118 * k, y0 - 60 * k, U(6), col.skin); // driver
-    rect(ctx, x0 + 108 * k, y0 - 52 * k, U(14), U(6), mix(col.body, "#000000", 0.6)); // headrest
+    disc(ctx, x0 + 82 * k, y0 - 47 * k, U(5), col.skin); // driver
+    rect(ctx, x0 + 72 * k, y0 - 44 * k, U(18), U(6), t4); // seat back and headrest
   }
   if (type === "truck") {
-    rect(ctx, x0 + 8 * k, y0 - 62 * k, U(94), U(3), t0); // bed rail
-    rect(ctx, x0 + 6 * k, y0 - 56 * k, U(96), U(3), t4); // bed shadow line
-    rect(ctx, x0 + 120 * k, y0 - 104 * k, U(40), U(3), col.head); // roof lights
+    rect(ctx, x0 + 6 * k, y0 - 62 * k, U(72), U(3), t0); // bed rail
+    rect(ctx, x0 + 6 * k, y0 - 56 * k, U(72), U(3), t4); // inner bed shadow
+    rect(ctx, x0 + 92 * k, y0 - 100 * k, U(66), U(3), t3); // roof edge
   }
-  if (type === "gt" || type === "coupe") {
-    const wy = type === "gt" ? 58 : 54;
-    rect(ctx, x0 + 2 * k, y0 - (wy + 3) * k, U(30), U(4), t3); // wing
-    rect(ctx, x0 + 2 * k, y0 - (wy + 3) * k, U(30), U(1), t0);
-    rect(ctx, x0 + 8 * k, y0 - wy * k, U(3), U(8), t4); // stalks
-    rect(ctx, x0 + 24 * k, y0 - wy * k, U(3), U(8), t4);
-  }
-
   // panel lines, handle, mirror
   for (const [xt, xb] of s.doors) line(ctx, x0 + xt * k, y0 - (b - 2) * k, x0 + xb * k, y0 - 15 * k, t4);
   rect(ctx, x0 + s.handle * k, y0 - (b - 9) * k, U(9), U(2), t0);
   rect(ctx, x0 + s.mirror[0] * k, y0 - s.mirror[1] * k, U(9), U(6), t3);
   rect(ctx, x0 + s.mirror[0] * k, y0 - s.mirror[1] * k, U(9), U(1), t0);
-  rect(ctx, x0 + 20 * k, y0 - 24 * k, (s.L - 44) * k, U(2), t4); // sill
+  rect(ctx, x0 + 20 * k, y0 - s.sillY * k, (s.L - 44) * k, U(2), t4); // sill
 
   // body outline
   for (let i = 0; i < body.length; i++) {
