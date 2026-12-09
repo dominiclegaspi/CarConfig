@@ -525,13 +525,72 @@ function drawCar(ctx: Ctx, type: CarType, col: CarCol, cx: number, gy: number, s
 }
 
 // one scale for every car so a sprite never outgrows a narrow screen
-const carScale = (w: number) => Math.min(1, Math.max(0.45, (w * 0.34) / 220));
+const carScale = (w: number) => Math.min(0.62, Math.max(0.36, (w * 0.2) / 220));
+
+
+// ---------------------------------------------------------------- scenery props
+function bird(ctx: Ctx, x: number, y: number, flap: number, c: string) {
+  const up = flap % 2 === 0 ? -1 : 0;
+  rect(ctx, x - 3, y + up, 2, 1, c);
+  rect(ctx, x - 1, y + 1 + up, 1, 1, c);
+  rect(ctx, x, y, 1, 1, c);
+  rect(ctx, x + 1, y + 1 + up, 1, 1, c);
+  rect(ctx, x + 2, y + up, 2, 1, c);
+}
+
+function sailboat(ctx: Ctx, x: number, y: number, hull: string, sail: string) {
+  rect(ctx, x - 5, y, 11, 1, hull);
+  rect(ctx, x - 4, y + 1, 9, 1, hull);
+  poly(ctx, [[x, y - 10], [x, y - 1], [x + 6, y - 1]], sail);
+  poly(ctx, [[x - 1, y - 7], [x - 1, y - 1], [x - 5, y - 1]], sail);
+}
+
+function utilityPole(ctx: Ctx, x: number, baseY: number, hgt: number, c: string) {
+  rect(ctx, x, baseY - hgt, 1, hgt, c);
+  rect(ctx, x - 3, baseY - hgt + 1, 7, 1, c);
+  rect(ctx, x - 2, baseY - hgt + 4, 5, 1, c);
+}
+
+function rock(ctx: Ctx, x: number, baseY: number, s: number, c: string, hi: string) {
+  poly(ctx, [[x - s, baseY], [x - s * 0.6, baseY - s * 0.8], [x + s * 0.3, baseY - s], [x + s, baseY]], c);
+  rect(ctx, x - Math.round(s * 0.4), baseY - Math.round(s * 0.8), Math.round(s * 0.7), 1, hi);
+}
+
+function streetLamp(ctx: Ctx, x: number, baseY: number, hgt: number, c: string, glow: string, bulb: string) {
+  rect(ctx, x, baseY - hgt, 2, hgt, c);
+  rect(ctx, x, baseY - hgt, 7, 2, c);
+  rect(ctx, x + 5, baseY - hgt + 2, 3, 1, bulb);
+  // dithered cone of light under the lamp
+  for (let r = 0; r < 12; r++) {
+    for (let k = -r; k <= r; k += 2) if (((r + k) & 3) === 0) rect(ctx, x + 6 + k, baseY - hgt + 3 + r, 1, 1, glow);
+  }
+}
+
+function chalet(ctx: Ctx, x: number, baseY: number, wd: number, ht: number, wall: string, roof: string, snow: string, win: string) {
+  rect(ctx, x, baseY - ht, wd, ht, wall);
+  poly(ctx, [[x - 3, baseY - ht], [x + wd / 2, baseY - ht - Math.round(wd * 0.5)], [x + wd + 3, baseY - ht]], roof);
+  poly(ctx, [[x - 1, baseY - ht - 1], [x + wd / 2, baseY - ht - Math.round(wd * 0.5) + 1], [x + wd + 1, baseY - ht - 1]], snow);
+  rect(ctx, x + 3, baseY - ht + 3, 3, 3, win);
+  rect(ctx, x + wd - 7, baseY - ht + 3, 3, 3, win);
+}
+
+function moon(ctx: Ctx, x: number, y: number, r: number, c: string, bg: string) {
+  disc(ctx, x, y, r, c);
+  disc(ctx, x + Math.round(r * 0.5), y - 1, r - 1, bg);
+}
 
 // ---------------------------------------------------------------- road
 function road(ctx: Ctx, w: number, h: number, gy: number, rh: number, asphalt: string, edge: string, dash: string, scroll: number) {
   rect(ctx, 0, gy, w, rh, asphalt);
   rect(ctx, 0, gy, w, 1, edge);
   rect(ctx, 0, gy + rh, w, 2, edge);
+  // worn asphalt: faint flecks streaming past at road speed
+  ctx.globalAlpha = 0.14;
+  each(w, 9, scroll * 1.15, (x, i) => {
+    const row = 2 + Math.floor(hash(i * 3.7) * (rh - 4));
+    if (hash(i * 1.3) > 0.45) rect(ctx, x, gy + row, 1 + (i & 1), 1, dash);
+  });
+  ctx.globalAlpha = 1;
   each(w, 20, scroll, (x) => rect(ctx, x, gy + Math.round(rh * 0.5), 10, 1, dash));
   // below the road the scene melts into the page background
   rect(ctx, 0, gy + rh + 2, w, h - gy - rh - 2, GROUND);
@@ -600,11 +659,31 @@ function makeCoastal(): Scene {
         rect(ctx, 0, y + 1, w, 1, COAST.oceanLine);
       }
 
+      // sailboats drifting on the water
+      each(w + 120, 170, t * 0.3, (x, i) => sailboat(ctx, x, oceanTop + 9 + (i & 1) * 5, COAST.palm, COAST.sand));
+
+      // gulls
+      for (let b = 0; b < 4; b++) {
+        const bx = mod(b * (w / 4) + 20 - t * (0.5 + b * 0.08), w + 24) - 12;
+        bird(ctx, Math.round(bx), Math.round(gy * (0.16 + b * 0.07) + Math.sin(t * 0.05 + b) * 2), Math.floor(t / 8) + b, COAST.palm);
+      }
+
       rect(ctx, 0, gy - 2, w, 4, COAST.sand);
-      each(w + 60, 120, t * 0.7, (x, i) => palm(ctx, x, gy + 1, Math.round(gy * (0.4 + hash(i) * 0.25)), t, i, COAST.palm));
+      // small far palms then big near palms
+      each(w + 60, 56, t * 0.45, (x, i) => palm(ctx, x + 14, gy + 1, Math.round(gy * 0.2), t, i + 40, COAST.palm));
+      each(w + 60, 120, t * 0.9, (x, i) => palm(ctx, x, gy + 1, Math.round(gy * (0.4 + hash(i) * 0.25)), t, i, COAST.palm));
+      // guard rail along the shoulder
+      rect(ctx, 0, gy - 1, w, 1, COAST.farRim);
+      each(w + 20, 18, t * 3.2, (x) => rect(ctx, x, gy - 3, 1, 5, COAST.palm));
 
       road(ctx, w, h, gy + 2, rh, COAST.road, COAST.sand, COAST.dash, t * 3);
-      drawCar(ctx, "roadster", COAST.car, lay.carX, lay.carY, t * 0.55, bobOf(t), carScale(w));
+      drawCar(ctx, "roadster", COAST.car, lay.carX, lay.carY, t * 0.45, bobOf(t), carScale(w));
+
+      // foreground beach grass, passing fast
+      each(w + 40, 46, t * 5, (x, i) => {
+        const g = lay.gy + rh + 7;
+        for (let k = -2; k <= 2; k++) rect(ctx, x + k * 2, g - 6 + Math.abs(k) * 2 - (i & 1), 1, 6 - Math.abs(k) * 2 + (i & 1), COAST.palm);
+      });
     },
   };
 }
@@ -662,19 +741,30 @@ function makeTrail(): Scene {
       each(w + 200, 110, t * 0.35, (x, i) => mesa(ctx, x + 30, gy, 60 + Math.round(hash(i + 3) * 40), Math.round(gy * (0.15 + hash(i + 5) * 0.16)), TRAIL.mesaNear, TRAIL.mesaNearLit, TRAIL.mesaNearStrata));
       rect(ctx, 0, gy - 2, w, 5, TRAIL.dust);
 
+      // hawk circling
+      bird(ctx, Math.round(mod(w * 0.3 - t * 0.4, w + 20) - 10), Math.round(gy * 0.2 + Math.sin(t * 0.04) * 3), Math.floor(t / 9), TRAIL.mesaNearStrata);
+
+      // telephone poles with sagging wires
+      each(w + 120, 100, t * 1.8, (x) => {
+        utilityPole(ctx, x, gy + 1, Math.round(gy * 0.34), TRAIL.mesaNearStrata);
+        const top = gy + 1 - Math.round(gy * 0.34) + 1;
+        line(ctx, x, top, x + 50, top + 4, TRAIL.mesaNearStrata, 1);
+        line(ctx, x + 50, top + 4, x + 100, top, TRAIL.mesaNearStrata, 1);
+      });
+
       each(w + 40, 90, t * 1.1, (x, i) => bush(ctx, x, gy + 3, 3 + Math.round(hash(i) * 2), TRAIL.bush, TRAIL.bushShade));
       each(w + 40, 170, t * 1.3, (x, i) => cactus(ctx, x, gy + 3, Math.round(gy * 0.38) + Math.round(hash(i) * 8), TRAIL.cactus, TRAIL.cactusHi, i));
 
       road(ctx, w, h, gy + 3, rh, TRAIL.road, TRAIL.dust, TRAIL.dash, t * 3.4);
 
       // dust kicked up behind the rear wheel
-      if (t % 3 === 0) dust.push({ x: lay.carX - (CARS.truck.L * carScale(w)) / 2 + 8, y: lay.carY - 8, life: 0 });
+      if (t % 6 === 0) dust.push({ x: lay.carX - (CARS.truck.L * carScale(w)) / 2 + 8, y: lay.carY - 8, life: 0 });
       for (let i = dust.length - 1; i >= 0; i--) {
         const d = dust[i];
         d.life++;
-        d.x -= 2.2;
+        d.x -= 4.4;
         d.y -= 0.25;
-        if (d.life > 18) {
+        if (d.life > 14) {
           dust.splice(i, 1);
           continue;
         }
@@ -682,7 +772,14 @@ function makeTrail(): Scene {
         rect(ctx, d.x, d.y - s, s, s, d.life < 6 ? TRAIL.puffs[0] : d.life < 12 ? TRAIL.puffs[1] : TRAIL.puffs[2]);
       }
 
-      drawCar(ctx, "truck", TRAIL.car, lay.carX, lay.carY, t * 0.5, bobOf(t, 2), carScale(w));
+      drawCar(ctx, "truck", TRAIL.car, lay.carX, lay.carY, t * 0.4, bobOf(t, 1), carScale(w));
+
+      // foreground rocks and grass
+      each(w + 40, 74, t * 5, (x, i) => {
+        const g = lay.gy + rh + 7;
+        rock(ctx, x, g, 4 + (i & 3), TRAIL.mesaNear, TRAIL.mesaNearLit);
+        if (i % 3 === 0) rect(ctx, x + 9, g - 4, 1, 4, TRAIL.bush);
+      });
     },
   };
 }
@@ -737,18 +834,24 @@ function makeAlpine(): Scene {
       snowCaps(ctx, w, gy, gy * 0.85, t * 0.08, 2.2, ALPINE.snow);
       ridge(ctx, w, gy, gy * 0.45, t * 0.22, 5.6, ALPINE.nearRidge, true, ALPINE.nearRim);
 
+      // distant pines, a chalet, then the near tree line
+      each(w + 40, 26, t * 0.6, (x, i) => pine(ctx, x, gy + 2, Math.round(gy * 0.22) + Math.round(hash(i + 20) * 6), ALPINE.nearRim, ALPINE.pineSnow));
+      each(w + 200, 260, t * 1.1, (x) => chalet(ctx, x, gy + 3, 22, 10, "#8f2420", ALPINE.pine, ALPINE.snow, "#ffe0a3"));
+      rect(ctx, 0, gy + 1, w, 3, ALPINE.snow);
+      each(w + 20, 20, t * 3.4, (x) => rect(ctx, x, gy - 2, 1, 5, ALPINE.edge));
+      rect(ctx, 0, gy - 1, w, 1, ALPINE.edge);
       each(w + 40, 38, t * 1.4, (x, i) => pine(ctx, x, gy + 4, Math.round(gy * 0.42) + Math.round(hash(i) * 10), ALPINE.pine, ALPINE.pineSnow));
 
       road(ctx, w, h, gy + 4, rh, ALPINE.road, ALPINE.edge, ALPINE.dash, t * 3.6);
 
       // tire smoke while drifting
-      if (t % 2 === 0) smoke.push({ x: lay.carX - (CARS.coupe.L * carScale(w)) / 2 + 8, y: lay.carY - 6, life: 0 });
+      if (t % 4 === 0) smoke.push({ x: lay.carX - (CARS.coupe.L * carScale(w)) / 2 + 8, y: lay.carY - 6, life: 0 });
       for (let i = smoke.length - 1; i >= 0; i--) {
         const p = smoke[i];
         p.life++;
-        p.x -= 2.6;
+        p.x -= 5;
         p.y -= 0.35;
-        if (p.life > 26) {
+        if (p.life > 20) {
           smoke.splice(i, 1);
           continue;
         }
@@ -756,7 +859,19 @@ function makeAlpine(): Scene {
         disc(ctx, p.x, p.y - r, r, p.life < 8 ? ALPINE.smoke[0] : p.life < 16 ? ALPINE.smoke[1] : ALPINE.smoke[2]);
       }
 
-      drawCar(ctx, "coupe", ALPINE.car, lay.carX, lay.carY, t * 0.6, bobOf(t), carScale(w));
+      drawCar(ctx, "coupe", ALPINE.car, lay.carX, lay.carY, t * 0.45, bobOf(t), carScale(w));
+
+      // foreground fence posts with snow caps, then falling snow
+      each(w + 40, 40, t * 5, (x) => {
+        const g = lay.gy + rh + 8;
+        rect(ctx, x, g - 12, 2, 12, ALPINE.pine);
+        rect(ctx, x - 1, g - 13, 4, 2, ALPINE.snow);
+      });
+      for (let f = 0; f < 40; f++) {
+        const fx = mod(hash(f * 1.7) * w - t * 0.7 + Math.sin(t * 0.03 + f) * 3, w);
+        const fy = mod(hash(f * 3.1) * h + t * (0.8 + hash(f) * 0.8), h);
+        rect(ctx, fx, fy, 1 + (f & 1), 1 + (f & 1), ALPINE.snow);
+      }
     },
   };
 }
@@ -788,12 +903,21 @@ function makeNight(): Scene {
       const { gy, rh } = lay;
       ctx.drawImage(sky, 0, 0);
 
+      // stars
+      for (let k = 0; k < 36; k++) {
+        const sy = hash(k * 4.7) * gy * 0.55;
+        if (((t >> 3) + k) % 7 !== 0) rect(ctx, hash(k * 1.9) * w, sy, 1, 1, k % 3 === 0 ? NIGHT.cyan : "#ffe0a3");
+      }
       // far skyline, then near skyline with blinking neon signs
       each(w + 40, 22, t * 0.3, (x, i) => building(ctx, x, gy, 20, Math.round(gy * (0.25 + hash(i) * 0.4)), NIGHT.farBuilding, i, t, NIGHT.lit));
+      moon(ctx, Math.round(w * 0.82), Math.round(gy * 0.12), Math.max(4, Math.round(gy * 0.065)), "#ffe0a3", NIGHT.sky[0]);
       each(w + 80, 34, t * 0.9, (x, i) => {
         const hh = Math.round(gy * (0.4 + hash(i + 50) * 0.5));
         building(ctx, x, gy, 30, hh, NIGHT.nearBuilding, i + 50, t, NIGHT.lit);
 });
+
+      // street lamps along the far kerb
+      each(w + 80, 90, t * 1.6, (x) => streetLamp(ctx, x, gy + 1, Math.round(gy * 0.36), NIGHT.dash, "#4a2a80", "#ffe0a3"));
 
       road(ctx, w, h, gy, rh, NIGHT.road, NIGHT.pink, NIGHT.dash, t * 3.8);
 
@@ -805,12 +929,15 @@ function makeNight(): Scene {
         }
       });
 
-      drawCar(ctx, "gt", NIGHT.car, lay.carX, lay.carY, t * 0.6, bobOf(t), carScale(w));
+      drawCar(ctx, "gt", NIGHT.car, lay.carX, lay.carY, t * 0.45, bobOf(t), carScale(w));
+
+      // foreground lamp posts sweeping past
+      each(w + 80, 260, t * 5.5, (x) => streetLamp(ctx, x, lay.gy + rh + 9, Math.round(gy * 0.62), NIGHT.dash, "#3d1f7a", "#ff7ab8"));
 
       // rain
       for (const d of drops) {
-        const y = mod(d.y * h + t * d.s, h);
-        const x = mod(d.x * w - t * 0.6, w);
+        const y = mod(d.y * h + t * d.s * 1.4, h);
+        const x = mod(d.x * w - t * 0.9, w);
         rect(ctx, x, y, 1, 3, NIGHT.rain);
       }
     },
@@ -840,7 +967,7 @@ export function HeroScene() {
 
     function layoutFor(w: number, h: number, cssW: number): Layout {
       const gy = Math.round(h * 0.5);
-      const rh = Math.round(h * 0.26);
+      const rh = Math.round(h * 0.23);
       const carX = Math.round(w * 0.5); // centre of the car
       return { gy, rh, carX, carY: gy + Math.round(rh * 0.78) };
     }
@@ -871,7 +998,7 @@ export function HeroScene() {
       }
       const ctx = canvas.getContext("2d")!;
       ctx.imageSmoothingEnabled = false;
-      scenes[i].draw(ctx, w, h, frame, lay);
+      scenes[i].draw(ctx, w, h, frame * 2, lay);
     }
 
     function tick(now: number) {
@@ -884,7 +1011,7 @@ export function HeroScene() {
     }
 
     if (reduced) {
-      frame = 200;
+      frame = 100;
       render();
     } else {
       rafId = requestAnimationFrame(tick);
