@@ -21,7 +21,7 @@ type Pt = [number, number];
 const SCENE_IDS = ["coastal", "trail", "alpine", "night"] as const;
 
 // the page background the scenes melt into at the bottom edge (matches --ink in styles.css)
-const GROUND = "#08111f";
+const GROUND = "#15101c";
 
 // ---------------------------------------------------------------- tiny helpers
 const mod = (a: number, n: number) => ((a % n) + n) % n;
@@ -552,7 +552,7 @@ function makeCoastal(): Scene {
       each(w + 60, 120, t * 0.7, (x, i) => palm(ctx, x, gy + 1, Math.round(gy * (0.4 + hash(i) * 0.25)), t, i, COAST.palm));
 
       road(ctx, w, h, gy + 2, rh, COAST.road, COAST.sand, COAST.dash, t * 3);
-      drawCar(ctx, "roadster", COAST.car, lay.carX, lay.carY, t * 0.55, bobOf(t));
+      drawCar(ctx, "roadster", COAST.car, lay.carX - CARS.roadster.L / 2, lay.carY, t * 0.55, bobOf(t));
     },
   };
 }
@@ -616,7 +616,7 @@ function makeTrail(): Scene {
       road(ctx, w, h, gy + 3, rh, TRAIL.road, TRAIL.dust, TRAIL.dash, t * 3.4);
 
       // dust kicked up behind the rear wheel
-      if (t % 3 === 0) dust.push({ x: lay.carX + 12, y: lay.carY - 6, life: 0 });
+      if (t % 3 === 0) dust.push({ x: lay.carX - CARS.truck.L / 2 + 12, y: lay.carY - 6, life: 0 });
       for (let i = dust.length - 1; i >= 0; i--) {
         const d = dust[i];
         d.life++;
@@ -630,7 +630,7 @@ function makeTrail(): Scene {
         rect(ctx, d.x, d.y - s, s, s, d.life < 6 ? TRAIL.puffs[0] : d.life < 12 ? TRAIL.puffs[1] : TRAIL.puffs[2]);
       }
 
-      drawCar(ctx, "truck", TRAIL.car, lay.carX, lay.carY, t * 0.5, bobOf(t, 2));
+      drawCar(ctx, "truck", TRAIL.car, lay.carX - CARS.truck.L / 2, lay.carY, t * 0.5, bobOf(t, 2));
     },
   };
 }
@@ -690,7 +690,7 @@ function makeAlpine(): Scene {
       road(ctx, w, h, gy + 4, rh, ALPINE.road, ALPINE.edge, ALPINE.dash, t * 3.6);
 
       // tire smoke while drifting
-      if (t % 2 === 0) smoke.push({ x: lay.carX + 14, y: lay.carY - 4, life: 0 });
+      if (t % 2 === 0) smoke.push({ x: lay.carX - CARS.coupe.L / 2 + 14, y: lay.carY - 4, life: 0 });
       for (let i = smoke.length - 1; i >= 0; i--) {
         const p = smoke[i];
         p.life++;
@@ -704,7 +704,7 @@ function makeAlpine(): Scene {
         disc(ctx, p.x, p.y - r, r, p.life < 8 ? ALPINE.smoke[0] : p.life < 16 ? ALPINE.smoke[1] : ALPINE.smoke[2]);
       }
 
-      drawCar(ctx, "coupe", ALPINE.car, lay.carX, lay.carY, t * 0.6, bobOf(t));
+      drawCar(ctx, "coupe", ALPINE.car, lay.carX - CARS.coupe.L / 2, lay.carY, t * 0.6, bobOf(t));
     },
   };
 }
@@ -753,7 +753,7 @@ function makeNight(): Scene {
         }
       });
 
-      drawCar(ctx, "gt", NIGHT.car, lay.carX, lay.carY, t * 0.6, bobOf(t));
+      drawCar(ctx, "gt", NIGHT.car, lay.carX - CARS.gt.L / 2, lay.carY, t * 0.6, bobOf(t));
 
       // rain
       for (const d of drops) {
@@ -789,7 +789,7 @@ export function HeroScene() {
     function layoutFor(w: number, h: number, cssW: number): Layout {
       const gy = Math.round(h * 0.5);
       const rh = Math.round(h * 0.26);
-      const carX = cssW < 700 ? Math.round(w * 0.5 - 64) : Math.round(w * 0.55);
+      const carX = Math.round(w * 0.5); // centre of the car
       return { gy, rh, carX, carY: gy + Math.round(rh * 0.78) };
     }
 

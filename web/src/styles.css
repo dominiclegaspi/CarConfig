@@ -1,7 +1,7 @@
 /* =====================================================================
    CarConfig design system: retro arcade / outrun
 
-   One typeface (Jersey 15, self-hosted, single weight), one navy-and-cyan palette, hard
+   One typeface (Jersey 15, self-hosted, single weight), one charcoal-and-orange palette, hard
    square corners, solid borders and offset "pixel" shadows. No gradients,
    blur, rounded corners or opacity tricks anywhere in the UI chrome.
    The hero canvas (HeroScene.tsx) gives each scene its own three-colour family.
@@ -22,20 +22,20 @@
 }
 
 :root {
-  --void: #050a14;
-  --ink: #08111f;
-  --n1: #0c1a2e;
-  --n2: #112540;
-  --n3: #1b3a5c;
-  --p1: #2a5f8f;
-  --p2: #3f86b8;
-  --mag: #4fd3ff;
-  --pink: #9fdcf5;
-  --org: #ffb36b;
-  --yel: #ffd68a;
-  --cream: #e8f4ff;
-  --cyan: #7ee8ff;
-  --dim: #8fb0cc; /* body-copy lavender, the only neutral outside the palette */
+  --void: #0d0a12;
+  --ink: #15101c;
+  --n1: #1e1828;
+  --n2: #2a2236;
+  --n3: #3d3350;
+  --p1: #54486b;
+  --p2: #6e6188;
+  --mag: #ff8a3d;
+  --pink: #ffb07a;
+  --org: #ff5d4d;
+  --yel: #ffe0a3;
+  --cream: #f6ead8;
+  --cyan: #7fd6c2;
+  --dim: #b3a6bd; /* body-copy lavender, the only neutral outside the palette */
 
   --font: "Jersey 15", "Courier New", monospace;
   --header-h: 60px;
@@ -105,7 +105,7 @@ h1, h2, h3, p { margin: 0; }
 .btn:active:not(:disabled) { transform: translateY(5px); box-shadow: 0 0 0 var(--edge); }
 .btn:disabled { cursor: not-allowed; border-color: var(--n3); color: var(--p1); box-shadow: none; transform: translateY(5px); }
 
-.btn-primary { --edge: #1b6f8a; background: var(--mag); border-color: var(--mag); color: var(--void); }
+.btn-primary { --edge: #8f4a1a; background: var(--mag); border-color: var(--mag); color: var(--void); }
 .btn-primary:hover:not(:disabled) { background: var(--pink); border-color: var(--pink); }
 .btn-secondary { background: var(--n2); border-color: var(--cyan); color: var(--cyan); }
 .btn-secondary:hover:not(:disabled) { background: var(--cyan); color: var(--void); }
@@ -284,7 +284,7 @@ input[type="range"]::-moz-range-thumb { width: 14px; height: 22px; background: v
 
 /* ---------------------------------------------------------------- compare */
 .compare-overlay { position: fixed; inset: 0; background: var(--void); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 20px; }
-.compare-panel { max-width: 920px; width: 100%; max-height: 88vh; overflow: auto; padding: 26px; border-color: var(--mag); box-shadow: 8px 8px 0 #1b6f8a; }
+.compare-panel { max-width: 920px; width: 100%; max-height: 88vh; overflow: auto; padding: 26px; border-color: var(--mag); box-shadow: 8px 8px 0 #8f4a1a; }
 .compare-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; }
 .compare-header h2 { font-size: 34px; font-weight: 400; color: var(--yel); text-transform: uppercase; }
 .compare-table { width: 100%; border-collapse: collapse; }

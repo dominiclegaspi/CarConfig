@@ -73,24 +73,24 @@ already a small pure-ish function; see "Migrating to Next.js" below.
 
 ## UI design system
 
-The frontend is styled after a calm pixel-art dive game: deep navy, one cyan accent, thin borders. The rules
+The frontend is styled after a calm pixel-art dive game: warm charcoal, one orange accent, thin borders. The rules
 are deliberately small so the whole app stays consistent:
 
 - **One typeface:** Jersey 15 (SIL OFL), self-hosted in `public/fonts/`,
   single weight. Chosen over Pixelify Sans because capital C and O were
   hard to tell apart at small sizes.
-- **One palette:** navy and cyan, defined as CSS variables at the top of
+- **One palette:** warm charcoal and orange, defined as CSS variables at the top of
   `web/src/styles.css`. Each hero scene (`HeroScene.tsx`) has its own
   three-colour family and melts into the page background at the bottom edge.
 
   | Role | Variable | Hex |
   |------|----------|-----|
-  | Primary action | `--mag` | `#4fd3ff` |
-  | Selected / accent | `--yel` | `#ffd68a` |
-  | Links, good scores | `--cyan` | `#7ee8ff` |
-  | Warning | `--org` | `#ffb36b` |
-  | Panels | `--n1` / `--n2` / `--n3` | `#0c1a2e` / `#112540` / `#1b3a5c` |
-  | Background | `--ink` / `--void` | `#08111f` / `#050a14` |
+  | Primary action | `--mag` | `#ff8a3d` |
+  | Selected / accent | `--yel` | `#ffe0a3` |
+  | Links, good scores | `--cyan` | `#7fd6c2` |
+  | Warning | `--org` | `#ff5d4d` |
+  | Panels | `--n1` / `--n2` / `--n3` | `#1e1828` / `#2a2236` / `#3d3350` |
+  | Background | `--ink` / `--void` | `#15101c` / `#0d0a12` |
 
 - **Chrome rules:** square corners, 2px solid borders, hard offset shadows,
   no gradients, blur or emoji.
