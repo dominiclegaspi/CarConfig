@@ -10,7 +10,6 @@ export function Landing({
   return (
     <div className="hero">
       <HeroScene />
-      <div className="hero-vignette" />
 
       <div className="hero-content">
         <p className="hero-eyebrow">Explainable vehicle recommendation engine</p>

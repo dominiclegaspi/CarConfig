@@ -1,902 +1,651 @@
-// Full-bleed, cycling illustrated driving scenes behind the landing hero.
-// Pure canvas + requestAnimationFrame, no image assets — four hand-drawn
-// scenes (coastal convertible, off-road truck, alpine coupe, rainy night GT)
-// with real proportions (wheelbase/height ratios per body style) and small
-// physics touches: wheel spin tied to travel speed, terrain-sampled
-// suspension bounce off-road, cornering lean in the mountains, particle
-// dust/rain. Ported from a standalone prototype into React: all mutable
-// animation state lives in module-scope closures (matching the prototype),
-// and the effect below owns the requestAnimationFrame/interval lifecycle so
-// nothing keeps running after this component unmounts.
+// Landing-page hero: four looping pixel-art driving scenes, one per vehicle
+// class (roadster, pickup, coupe, grand tourer).
+//
+// Everything renders into a tiny low-resolution canvas (roughly 1/4 of the
+// screen size) using only whole-pixel rectangles from one shared 13-colour
+// palette, then CSS scales the canvas up with `image-rendering: pixelated`.
+// There is no anti-aliasing and no gradients anywhere. Sky gradients are
+// built from solid bands joined by ordered (Bayer) dithering, the way
+// 16-bit games did it. The scene loop runs at a fixed 30 fps for the same
+// reason, and stops entirely for users who prefer reduced motion.
 
 import { useEffect, useRef, useState } from "react";
 
 type Ctx = CanvasRenderingContext2D;
+type Pt = [number, number];
 
-const SCENES = [
-  { id: "coastal", title: "Coastal Cruiser", sub: "Convertible · golden hour, shoreline highway" },
-  { id: "trail", title: "Trailhead", sub: "Pickup truck · midday, canyon backroad" },
-  { id: "alpine", title: "Alpine Pass", sub: "Sports coupe · afternoon, switchback climb" },
-  { id: "night", title: "After Hours", sub: "Grand tourer · midnight, rain-slicked avenue" },
-] as const;
-
-function clamp(v: number, a: number, b: number) {
-  return Math.min(b, Math.max(a, v));
-}
-
-// ---------------------------------------------------------------- canvas sizing
-function ensureSize(canvas: HTMLCanvasElement & { _bw?: number; _bh?: number }) {
-  const rect = canvas.getBoundingClientRect();
-  const w = Math.max(1, Math.round(rect.width));
-  const h = Math.max(1, Math.round(rect.height));
-  // a wide desktop window at devicePixelRatio 2 is 4x the backing-store pixels
-  // of the same window at 1x — cap more aggressively once the canvas gets wide,
-  // since the ambient background doesn't need retina sharpness to read well
-  const maxDpr = w > 900 ? 1.4 : 2;
-  const dpr = clamp(window.devicePixelRatio || 1, 1, maxDpr);
-  const bw = Math.round(w * dpr);
-  const bh = Math.round(h * dpr);
-  if (canvas._bw !== bw || canvas._bh !== bh) {
-    canvas.width = bw;
-    canvas.height = bh;
-    canvas._bw = bw;
-    canvas._bh = bh;
-    const ctx = canvas.getContext("2d")!;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  }
-  return { w, h };
-}
-
-// ---------------------------------------------------------------- shared car renderer
-type CarType = "roadster" | "truck" | "coupe" | "gt";
-
-const CAR_PRESETS: Record<CarType, { heightRatio: number; wheelRatio: number }> = {
-  roadster: { heightRatio: 0.4, wheelRatio: 0.255 },
-  truck: { heightRatio: 0.58, wheelRatio: 0.3 },
-  coupe: { heightRatio: 0.36, wheelRatio: 0.235 },
-  gt: { heightRatio: 0.36, wheelRatio: 0.225 },
+// ---------------------------------------------------------------- palette
+// Keep these in sync with the CSS variables in styles.css.
+const K = {
+  void: "#0a0618",
+  ink: "#120a2a",
+  n1: "#1d1040",
+  n2: "#2a1659",
+  n3: "#3d1f7a",
+  p1: "#6b2fb0",
+  p2: "#9b3fc8",
+  mag: "#ff3d9a",
+  pink: "#ff7ab8",
+  org: "#ff8a3d",
+  yel: "#ffd23f",
+  cream: "#fff1e0",
+  cyan: "#3de7ff",
 };
 
-interface CarPalette {
-  body: string;
-  bodyLight?: string;
-  bodyShade: string;
-  glass: string;
+const SCENES = [
+  { id: "coastal", title: "Coastal Cruiser", sub: "Roadster / golden hour" },
+  { id: "trail", title: "Trailhead", sub: "Pickup / desert dusk" },
+  { id: "alpine", title: "Alpine Pass", sub: "Coupe / moonlit climb" },
+  { id: "night", title: "After Hours", sub: "Grand tourer / neon rain" },
+] as const;
+
+// ---------------------------------------------------------------- tiny helpers
+const mod = (a: number, n: number) => ((a % n) + n) % n;
+const hash = (n: number) => {
+  const s = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return s - Math.floor(s);
+};
+
+function rect(ctx: Ctx, x: number, y: number, w: number, h: number, c: string) {
+  const x0 = Math.round(x);
+  const y0 = Math.round(y);
+  const x1 = Math.round(x + w);
+  const y1 = Math.round(y + h);
+  if (x1 <= x0 || y1 <= y0) return;
+  ctx.fillStyle = c;
+  ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
 }
 
-interface CarOpts {
-  x: number;
-  gY: number;
-  L: number;
-  type: CarType;
-  bob: number;
-  wheelSpin: number;
-  lean?: number;
-  headlights?: boolean;
-  taillightGlow?: string;
-  palette: CarPalette;
-}
-
-function drawWheel(ctx: Ctx, cx: number, cy: number, r: number, spin: number, rimColor: string, tireColor: string) {
-  ctx.save();
-  const tireGrad = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, r * 0.1, cx, cy, r);
-  tireGrad.addColorStop(0, "#2c2825");
-  tireGrad.addColorStop(1, tireColor);
-  ctx.fillStyle = tireGrad;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = rimColor;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r * 0.52, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = tireColor;
-  ctx.lineWidth = Math.max(1, r * 0.16);
-  ctx.translate(cx, cy);
-  ctx.rotate(spin);
-  for (let i = 0; i < 5; i++) {
-    const a = (i / 5) * Math.PI * 2;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(Math.cos(a) * r * 0.48, Math.sin(a) * r * 0.48);
-    ctx.stroke();
+function disc(ctx: Ctx, cx: number, cy: number, r: number, c: string) {
+  ctx.fillStyle = c;
+  for (let dy = -r; dy <= r; dy++) {
+    const dx = Math.floor(Math.sqrt(r * r - dy * dy) + 0.5);
+    ctx.fillRect(Math.round(cx) - dx, Math.round(cy) + dy, dx * 2 + 1, 1);
   }
-  ctx.fillStyle = "rgba(20,18,16,0.9)";
-  ctx.beginPath();
-  ctx.arc(0, 0, r * 0.14, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = "rgba(255,255,255,0.55)";
-  ctx.beginPath();
-  ctx.arc(-r * 0.18, -r * 0.62, r * 0.09, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
 }
 
-function bodyPathRoadster(ctx: Ctx, x: number, gY: number, L: number, H: number) {
-  ctx.beginPath();
-  ctx.moveTo(x, gY - H * 0.34);
-  ctx.quadraticCurveTo(x - L * 0.01, gY - H * 0.55, x + L * 0.08, gY - H * 0.58);
-  ctx.bezierCurveTo(x + L * 0.16, gY - H * 0.78, x + L * 0.24, gY - H * 0.94, x + L * 0.36, gY - H * 0.94);
-  ctx.bezierCurveTo(x + L * 0.44, gY - H * 0.94, x + L * 0.47, gY - H * 0.8, x + L * 0.5, gY - H * 0.62);
-  ctx.bezierCurveTo(x + L * 0.62, gY - H * 0.6, x + L * 0.78, gY - H * 0.55, x + L * 0.9, gY - H * 0.46);
-  ctx.quadraticCurveTo(x + L * 0.99, gY - H * 0.42, x + L, gY - H * 0.3);
-  ctx.lineTo(x + L, gY - H * 0.18);
-  ctx.lineTo(x, gY - H * 0.18);
-  ctx.closePath();
-}
-
-function bodyPathCoupe(ctx: Ctx, x: number, gY: number, L: number, H: number, gt: boolean) {
-  const roofH = gt ? H * 0.86 : H * 0.98;
-  ctx.beginPath();
-  ctx.moveTo(x, gY - H * 0.32);
-  ctx.quadraticCurveTo(x - L * 0.01, gY - H * 0.5, x + L * 0.07, gY - H * 0.52);
-  ctx.bezierCurveTo(x + L * 0.14, gY - H * 0.7, x + L * 0.22, gY - roofH, x + L * 0.38, gY - roofH);
-  ctx.bezierCurveTo(x + L * 0.54, gY - roofH, x + L * 0.6, gY - roofH * 0.98, x + L * 0.66, gY - H * 0.62);
-  ctx.bezierCurveTo(x + L * 0.76, gY - H * 0.58, x + L * 0.86, gY - H * 0.5, x + L * 0.94, gY - H * 0.4);
-  ctx.quadraticCurveTo(x + L * 0.99, gY - H * 0.36, x + L, gY - H * 0.24);
-  ctx.lineTo(x + L, gY - H * 0.16);
-  ctx.lineTo(x, gY - H * 0.16);
-  ctx.closePath();
-}
-
-function bodyPathTruck(ctx: Ctx, x: number, gY: number, L: number, H: number) {
-  const bedTop = gY - H * 0.52;
-  const cabX = x + L * 0.46;
-  ctx.beginPath();
-  ctx.moveTo(x, gY - H * 0.28);
-  ctx.lineTo(x, bedTop);
-  ctx.lineTo(x + L * 0.03, bedTop - H * 0.03);
-  ctx.lineTo(cabX, bedTop - H * 0.02);
-  ctx.bezierCurveTo(cabX, gY - H * 0.78, cabX + L * 0.02, gY - H * 0.95, cabX + L * 0.1, gY - H * 0.96);
-  ctx.lineTo(x + L * 0.62, gY - H * 0.96);
-  ctx.bezierCurveTo(x + L * 0.68, gY - H * 0.96, x + L * 0.71, gY - H * 0.88, x + L * 0.73, gY - H * 0.58);
-  ctx.bezierCurveTo(x + L * 0.84, gY - H * 0.55, x + L * 0.93, gY - H * 0.48, x + L * 0.98, gY - H * 0.4);
-  ctx.quadraticCurveTo(x + L, gY - H * 0.36, x + L, gY - H * 0.26);
-  ctx.lineTo(x + L, gY - H * 0.16);
-  ctx.lineTo(x, gY - H * 0.16);
-  ctx.closePath();
-}
-
-function drawCar(ctx: Ctx, opts: CarOpts) {
-  const preset = CAR_PRESETS[opts.type];
-  const H = opts.L * preset.heightRatio;
-  const wheelD = opts.L * preset.wheelRatio;
-  const r = wheelD / 2;
-  const gY = opts.gY - opts.bob;
-  const { x, L } = opts;
-
-  ctx.save();
-  if (opts.lean) {
-    ctx.translate(x + L * 0.5, gY - H * 0.4);
-    ctx.rotate(opts.lean);
-    ctx.translate(-(x + L * 0.5), -(gY - H * 0.4));
-  }
-
-  const shadowW = L * 1.02;
-  const grad = ctx.createRadialGradient(x + L * 0.5, opts.gY, 2, x + L * 0.5, opts.gY, shadowW * 0.5);
-  grad.addColorStop(0, "rgba(0,0,0,0.38)");
-  grad.addColorStop(1, "rgba(0,0,0,0)");
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.ellipse(x + L * 0.5, opts.gY + r * 0.15, shadowW * 0.5, r * 0.32, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  const rearWX = x + L * 0.22;
-  const frontWX = x + L * 0.8;
-  drawWheel(ctx, rearWX, gY - r, r, opts.wheelSpin, "#26221e", "#0c0a09");
-  drawWheel(ctx, frontWX, gY - r, r, opts.wheelSpin, "#26221e", "#0c0a09");
-
-  const bodyGrad = ctx.createLinearGradient(x, gY - H, x, gY);
-  bodyGrad.addColorStop(0, opts.palette.bodyLight || opts.palette.body);
-  bodyGrad.addColorStop(0.55, opts.palette.body);
-  bodyGrad.addColorStop(1, opts.palette.bodyShade);
-
-  const bodyPath = () => {
-    if (opts.type === "truck") bodyPathTruck(ctx, x, gY, L, H);
-    else if (opts.type === "roadster") bodyPathRoadster(ctx, x, gY, L, H);
-    else bodyPathCoupe(ctx, x, gY, L, H, opts.type === "gt");
-  };
-
-  bodyPath();
-  ctx.fillStyle = bodyGrad;
-  ctx.fill();
-  ctx.lineWidth = Math.max(1, L * 0.006);
-  ctx.strokeStyle = "rgba(0,0,0,0.25)";
-  ctx.stroke();
-
-  if (opts.type !== "roadster") {
-    ctx.save();
-    bodyPath();
-    ctx.clip();
-    ctx.fillStyle = opts.palette.glass;
-    ctx.beginPath();
-    if (opts.type === "truck") {
-      ctx.moveTo(x + L * 0.49, gY - H * 0.92);
-      ctx.lineTo(x + L * 0.68, gY - H * 0.92);
-      ctx.lineTo(x + L * 0.63, gY - H * 0.62);
-      ctx.lineTo(x + L * 0.5, gY - H * 0.62);
-      ctx.closePath();
-    } else {
-      ctx.moveTo(x + L * 0.25, gY - H * 0.94);
-      ctx.quadraticCurveTo(x + L * 0.38, gY - H * 1.0, x + L * 0.58, gY - H * 0.94);
-      ctx.lineTo(x + L * 0.54, gY - H * 0.64);
-      ctx.lineTo(x + L * 0.28, gY - H * 0.64);
-      ctx.closePath();
+function line(ctx: Ctx, x0: number, y0: number, x1: number, y1: number, c: string, t = 1) {
+  x0 = Math.round(x0);
+  y0 = Math.round(y0);
+  x1 = Math.round(x1);
+  y1 = Math.round(y1);
+  const dx = Math.abs(x1 - x0);
+  const dy = -Math.abs(y1 - y0);
+  const sx = x0 < x1 ? 1 : -1;
+  const sy = y0 < y1 ? 1 : -1;
+  let err = dx + dy;
+  ctx.fillStyle = c;
+  for (let i = 0; i < 400; i++) {
+    ctx.fillRect(x0, y0, t, t);
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2 * err;
+    if (e2 >= dy) {
+      err += dy;
+      x0 += sx;
     }
-    ctx.fill();
-    ctx.restore();
-  } else {
-    ctx.fillStyle = opts.palette.bodyShade;
-    ctx.beginPath();
-    ctx.ellipse(x + L * 0.4, gY - H * 0.72, L * 0.028, H * 0.16, 0, 0, Math.PI * 2);
-    ctx.fill();
+    if (e2 <= dx) {
+      err += dx;
+      y0 += sy;
+    }
   }
+}
 
-  // lower rocker cladding
+// scanline polygon fill: crisp edges, no anti-aliasing
+function poly(ctx: Ctx, pts: Pt[], c: string) {
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of pts) {
+    if (p[1] < minY) minY = p[1];
+    if (p[1] > maxY) maxY = p[1];
+  }
+  ctx.fillStyle = c;
+  const n = pts.length;
+  for (let y = Math.floor(minY); y < Math.ceil(maxY); y++) {
+    const yc = y + 0.5;
+    const xs: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const [x1, y1] = pts[i];
+      const [x2, y2] = pts[(i + 1) % n];
+      if ((y1 <= yc && y2 > yc) || (y2 <= yc && y1 > yc)) xs.push(x1 + ((yc - y1) * (x2 - x1)) / (y2 - y1));
+    }
+    xs.sort((a, b) => a - b);
+    for (let i = 0; i + 1 < xs.length; i += 2) {
+      const a = Math.round(xs[i]);
+      const b = Math.round(xs[i + 1]);
+      if (b > a) ctx.fillRect(a, y, b - a, 1);
+    }
+  }
+}
+
+// call fn for every instance of a repeating, scrolling feature
+function each(w: number, spacing: number, offset: number, fn: (x: number, i: number) => void) {
+  const first = Math.floor(offset / spacing) - 1;
+  for (let i = first; i * spacing - offset < w + spacing; i++) fn(Math.round(i * spacing - offset), i);
+}
+
+// ---------------------------------------------------------------- sky (pre-rendered, dithered bands)
+const BAYER = [
+  [0, 8, 2, 10],
+  [12, 4, 14, 6],
+  [3, 11, 1, 9],
+  [15, 7, 13, 5],
+];
+
+function makeSky(w: number, h: number, skyH: number, stops: string[], starCount = 0): HTMLCanvasElement {
+  const cv = document.createElement("canvas");
+  cv.width = w;
+  cv.height = h;
+  const ctx = cv.getContext("2d")!;
+  const n = stops.length;
+  const bh = skyH / n;
+  for (let i = 0; i < n; i++) rect(ctx, 0, i * bh, w, bh + 1, stops[i]);
+  // dither the seams between bands (2x2 pixel dots so the pattern reads chunky)
+  const zone = 8;
+  for (let i = 0; i < n - 1; i++) {
+    const seam = Math.round((i + 1) * bh);
+    for (let y = seam - zone / 2; y < seam + zone / 2; y++) {
+      const t = (y - (seam - zone / 2)) / zone;
+      for (let x = 0; x < w; x++) {
+        const th = BAYER[(y >> 1) & 3][(x >> 1) & 3] / 16;
+        ctx.fillStyle = t > th ? stops[i + 1] : stops[i];
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+  for (let s = 0; s < starCount; s++) {
+    const sx = Math.floor(hash(s * 3.1) * w);
+    const sy = Math.floor(hash(s * 7.7) * skyH * 0.75);
+    rect(ctx, sx, sy, 1, 1, hash(s * 1.9) > 0.8 ? K.cyan : K.cream);
+  }
+  return cv;
+}
+
+// striped retro sun: yellow to magenta, with gaps that widen toward the bottom
+function sun(ctx: Ctx, cx: number, cy: number, r: number, t: number, clipY: number) {
+  const shift = Math.floor(t * 0.04);
+  for (let dy = -r; dy <= r; dy++) {
+    const y = cy + dy;
+    if (y >= clipY) break;
+    const f = (dy + r) / (2 * r);
+    if (f > 0.42) {
+      const period = 8;
+      const gap = Math.floor(((f - 0.42) / 0.58) * 5) + 1;
+      if (mod(dy + r * 2 + shift, period) < gap) continue;
+    }
+    const dx = Math.floor(Math.sqrt(r * r - dy * dy) + 0.5);
+    const c = f < 0.3 ? K.yel : f < 0.55 ? K.org : f < 0.8 ? K.mag : K.p2;
+    rect(ctx, cx - dx, y, dx * 2 + 1, 1, c);
+  }
+}
+
+// ---------------------------------------------------------------- scenery pieces
+function ridge(ctx: Ctx, w: number, baseY: number, amp: number, scroll: number, seed: number, c: string, jag = false, rim?: string) {
+  let prevY = -1;
+  for (let x = 0; x < w; x++) {
+    const wx = x + scroll;
+    let v = 0.5 + 0.28 * Math.sin(wx / 41 + seed) + 0.16 * Math.sin(wx / 19 + seed * 2) + 0.06 * Math.sin(wx / 7 + seed * 3);
+    if (jag) v = 0.15 + 0.85 * Math.abs(Math.sin(wx / 33 + seed)) * (0.7 + 0.3 * Math.sin(wx / 13 + seed * 2));
+    const y = Math.round(baseY - amp * v);
+    ctx.fillStyle = c;
+    ctx.fillRect(x, y, 1, baseY - y);
+    if (rim) {
+      // 1px rim light along the crest keeps the silhouette readable against any sky band
+      const top = prevY < 0 ? y : Math.min(y, prevY);
+      const len = prevY < 0 ? 1 : Math.max(1, Math.abs(y - prevY));
+      ctx.fillStyle = rim;
+      ctx.fillRect(x, top, 1, len);
+    }
+    prevY = y;
+  }
+}
+
+function palm(ctx: Ctx, x: number, baseY: number, hgt: number, t: number, i: number, c: string) {
+  const bend = 6 + hash(i) * 6;
+  const sway = Math.sin(t * 0.05 + i) * 1.2;
+  let tx = x;
+  let ty = baseY;
+  for (let s = 0; s <= hgt; s++) {
+    const u = s / hgt;
+    tx = x + bend * u * u + sway * u * u;
+    ty = baseY - s;
+    ctx.fillStyle = c;
+    ctx.fillRect(Math.round(tx), ty, u < 0.5 ? 3 : 2, 1);
+  }
+  const cx = Math.round(tx);
+  const cy = ty;
+  const L = hgt * 0.46;
+  for (let f = 0; f < 8; f++) {
+    const a = (-0.35 + (f / 7) * 3.85) + Math.sin(t * 0.06 + f + i) * 0.04;
+    let px0 = cx;
+    let py0 = cy;
+    for (let s = 1; s <= L; s++) {
+      const u = s / L;
+      const px1 = cx + Math.cos(a) * s;
+      const py1 = cy - Math.sin(a) * s * 0.7 + u * u * L * 0.55;
+      line(ctx, px0, py0, px1, py1, c, u < 0.55 ? 2 : 1);
+      px0 = px1;
+      py0 = py1;
+    }
+  }
+}
+
+function cactus(ctx: Ctx, x: number, baseY: number, hgt: number, c: string, i: number) {
+  rect(ctx, x, baseY - hgt, 4, hgt, c);
+  rect(ctx, x + 1, baseY - hgt - 1, 2, 1, c);
+  const armY = baseY - Math.round(hgt * (0.45 + hash(i) * 0.2));
+  rect(ctx, x - 6, armY, 7, 3, c);
+  rect(ctx, x - 6, armY - 8, 3, 9, c);
+  const armY2 = baseY - Math.round(hgt * 0.62);
+  rect(ctx, x + 4, armY2, 7, 3, c);
+  rect(ctx, x + 8, armY2 - 7, 3, 8, c);
+}
+
+function pine(ctx: Ctx, x: number, baseY: number, hgt: number, c: string, snow: string) {
+  rect(ctx, x, baseY - 5, 3, 5, c);
+  const tiers = 4;
+  for (let k = 0; k < tiers; k++) {
+    const ty = baseY - 5 - (k * hgt) / tiers;
+    const half = Math.round(((tiers - k) * hgt) / tiers / 3) + 2;
+    for (let r = 0; r < hgt / tiers + 2; r++) {
+      const hw = Math.round((half * (r + 1)) / (hgt / tiers + 2));
+      rect(ctx, x + 1 - hw, ty - (hgt / tiers + 2) + r, hw * 2 + 1, 1, c);
+    }
+    rect(ctx, x + 1, ty - (hgt / tiers + 2), 1, 1, snow);
+  }
+}
+
+function mesa(ctx: Ctx, x: number, baseY: number, w: number, hgt: number, c: string, lite: string) {
+  const top = baseY - hgt;
+  poly(ctx, [[x, baseY], [x + 3, top + hgt * 0.35], [x + 6, top + 2], [x + 9, top], [x + w - 9, top], [x + w - 5, top + 3], [x + w - 3, top + hgt * 0.4], [x + w, baseY]], c);
+  rect(ctx, x + 9, top, w - 18, 1, lite);
+}
+
+function building(ctx: Ctx, x: number, baseY: number, w: number, hgt: number, body: string, i: number, t: number, lit: string[]) {
+  rect(ctx, x, baseY - hgt, w, hgt, body);
+  const cols = Math.floor((w - 2) / 4);
+  const rows = Math.floor((hgt - 4) / 6);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const v = hash(i * 31 + r * 7 + c * 3);
+      if (v > 0.55) {
+        const flick = v > 0.97 && Math.floor(t / 20) % 2 === 0;
+        if (!flick) rect(ctx, x + 2 + c * 4, baseY - hgt + 3 + r * 6, 2, 3, lit[Math.floor(v * 10) % lit.length]);
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------- cars (hand-built pixel polygons)
+// Coordinates are in sprite pixels: x runs rear to front, y runs up from the
+// ground. Sprites are deliberately NOT scaled, so every pixel stays square.
+interface CarSpec {
+  L: number;
+  wr: number;
+  wx: [number, number];
+  body: Pt[];
+  top: Pt[];
+  glass: Pt[];
+  head: [number, number, number, number];
+  tail: [number, number, number, number];
+  shadeY: number;
+}
+
+interface CarCol {
+  body: string;
+  shade: string;
+  hi: string;
+  glass: string;
+  rim: string;
+}
+
+const CARS: Record<"roadster" | "truck" | "coupe" | "gt", CarSpec> = {
+  roadster: {
+    L: 62,
+    wr: 5,
+    wx: [12, 49],
+    body: [[0, 4], [0, 10], [3, 11], [20, 11], [24, 14], [29, 17], [31, 17], [33, 13], [48, 12], [58, 10], [62, 8], [62, 4]],
+    top: [[3, 11], [20, 11], [24, 14], [29, 17], [31, 17]],
+    glass: [[25, 14], [29, 16], [30, 14]],
+    head: [60, 7, 2, 2],
+    tail: [0, 7, 2, 3],
+    shadeY: 8,
+  },
+  truck: {
+    L: 74,
+    wr: 6,
+    wx: [13, 59],
+    body: [[0, 6], [0, 16], [31, 16], [32, 27], [36, 29], [48, 29], [54, 20], [58, 17], [70, 15], [74, 12], [74, 6]],
+    top: [[0, 16], [31, 16], [32, 27], [36, 29], [48, 29], [54, 20], [58, 17], [70, 15]],
+    glass: [[34, 26], [37, 28], [47, 28], [52, 21], [34, 21]],
+    head: [71, 11, 3, 2],
+    tail: [0, 11, 2, 3],
+    shadeY: 10,
+  },
+  coupe: {
+    L: 64,
+    wr: 5,
+    wx: [13, 50],
+    body: [[0, 4], [0, 10], [3, 12], [15, 13], [21, 18], [28, 21], [40, 21], [47, 17], [53, 13], [61, 11], [64, 9], [64, 4]],
+    top: [[3, 12], [15, 13], [21, 18], [28, 21], [40, 21], [47, 17], [53, 13], [61, 11]],
+    glass: [[24, 17], [28, 19], [39, 19], [44, 16], [46, 14], [26, 14]],
+    head: [62, 7, 2, 2],
+    tail: [0, 7, 2, 3],
+    shadeY: 8,
+  },
+  gt: {
+    L: 70,
+    wr: 5,
+    wx: [14, 55],
+    body: [[0, 4], [0, 10], [4, 12], [26, 13], [32, 17], [40, 19], [52, 18], [58, 14], [66, 12], [70, 9], [70, 4]],
+    top: [[4, 12], [26, 13], [32, 17], [40, 19], [52, 18], [58, 14], [66, 12]],
+    glass: [[33, 16], [40, 18], [51, 17], [55, 14], [35, 14]],
+    head: [68, 7, 2, 2],
+    tail: [0, 7, 2, 3],
+    shadeY: 8,
+  },
+};
+
+function drawCar(ctx: Ctx, type: keyof typeof CARS, col: CarCol, x: number, y: number, spin: number, bob: number) {
+  const s = CARS[type];
+  y = y - bob;
+  const T = (p: Pt): Pt => [x + p[0], y - p[1]];
+
+  rect(ctx, x + 2, y + bob, s.L - 4, 1, K.void); // contact shadow
+
+  poly(ctx, s.body.map(T), col.shade);
   ctx.save();
-  bodyPath();
+  ctx.beginPath();
+  ctx.rect(0, 0, 4000, y - s.shadeY);
   ctx.clip();
-  ctx.fillStyle = "rgba(0,0,0,0.16)";
-  ctx.fillRect(x, gY - H * 0.3, L, H * 0.3);
+  poly(ctx, s.body.map(T), col.body);
   ctx.restore();
 
-  // roofline / hood gloss
-  ctx.save();
-  ctx.strokeStyle = "rgba(255,255,255,0.32)";
-  ctx.lineWidth = Math.max(1, L * 0.006);
-  ctx.lineCap = "round";
-  ctx.beginPath();
-  ctx.moveTo(x + L * 0.58, gY - H * (opts.type === "truck" ? 0.52 : 0.5));
-  ctx.quadraticCurveTo(x + L * 0.8, gY - H * 0.5, x + L * 0.92, gY - H * 0.4);
-  ctx.stroke();
-  ctx.restore();
+  for (let i = 0; i < s.top.length - 1; i++) {
+    const a = T(s.top[i]);
+    const b = T(s.top[i + 1]);
+    line(ctx, a[0], a[1] + 1, b[0], b[1] + 1, col.hi);
+  }
+  poly(ctx, s.glass.map(T), col.glass);
+  const g0 = T(s.glass[0]);
+  const g1 = T(s.glass[1]);
+  line(ctx, g0[0] + 1, g0[1] + 1, g1[0], g1[1] + 1, K.cream);
 
-  // side mirror
-  ctx.fillStyle = opts.palette.bodyShade;
-  ctx.beginPath();
-  const mx = x + L * 0.56;
-  const my = gY - H * (opts.type === "truck" ? 0.66 : 0.6);
-  ctx.moveTo(mx, my);
-  ctx.lineTo(mx + L * 0.025, my - H * 0.03);
-  ctx.lineTo(mx + L * 0.03, my + H * 0.02);
-  ctx.closePath();
-  ctx.fill();
+  if (type === "roadster") {
+    const hx = x + 38;
+    const hy = y - 15;
+    disc(ctx, hx, hy, 2, K.pink); // driver
+    rect(ctx, x + 35, y - 13, 6, 3, col.shade);
+  }
+  if (type === "truck") {
+    rect(ctx, x + 1, y - 17, 29, 1, col.shade); // bed rail
+    rect(ctx, x + 38, y - 19, 1, 7, col.shade); // door seam
+    rect(ctx, x + 38, y - 31, 6, 1, K.yel); // roof lights
+  }
+  if (type === "gt" || type === "coupe") {
+    const sp = type === "gt" ? 13 : 12;
+    rect(ctx, x, y - sp - 2, 7, 2, col.shade);
+    rect(ctx, x + 2, y - sp, 1, 2, col.shade);
+  }
+  rect(ctx, x + 22, y - 9, 18, 1, col.shade); // sill line
+  // door seam
+  const dx = type === "truck" ? 0 : 34;
+  if (dx) rect(ctx, x + dx, y - 13, 1, 5, col.shade);
 
-  // front running-light strip
-  ctx.save();
-  ctx.fillStyle = "rgba(255,244,214,0.9)";
-  ctx.shadowColor = "rgba(255,224,160,0.8)";
-  ctx.shadowBlur = L * 0.02;
-  const rl = { x: x + L * 0.9, y: gY - H * 0.36, w: L * 0.05, h: H * 0.04 };
-  ctx.beginPath();
-  if (ctx.roundRect) ctx.roundRect(rl.x, rl.y, rl.w, rl.h, H * 0.02);
-  else ctx.rect(rl.x, rl.y, rl.w, rl.h);
-  ctx.fill();
-  ctx.restore();
-
-  if (opts.taillightGlow) {
-    ctx.fillStyle = opts.taillightGlow;
-    ctx.shadowColor = opts.taillightGlow;
-    ctx.shadowBlur = L * 0.05;
-    ctx.beginPath();
-    if (ctx.roundRect) ctx.roundRect(x - L * 0.008, gY - H * 0.42, L * 0.03, H * 0.1, L * 0.01);
-    else ctx.rect(x, gY - H * 0.42, L * 0.02, H * 0.1);
-    ctx.fill();
-    ctx.shadowBlur = 0;
+  // wheel wells + wheels
+  for (const wxp of s.wx) {
+    const cx = x + wxp;
+    const cy = y - s.wr;
+    disc(ctx, cx, cy, s.wr + 1, K.void);
+    disc(ctx, cx, cy, s.wr, K.void);
+    disc(ctx, cx, cy, s.wr - 2, col.rim);
+    // one rotating spoke across the rim reads clearly as spin at this size
+    const sdx = Math.cos(spin) * (s.wr - 2);
+    const sdy = Math.sin(spin) * (s.wr - 2);
+    line(ctx, cx - sdx, cy - sdy, cx + sdx, cy + sdy, K.void);
   }
 
-  if (opts.headlights) {
-    ctx.save();
-    const hx = x + L;
-    const hy = gY - H * 0.34;
-    const cone = ctx.createLinearGradient(hx, hy, hx + L * 0.9, hy);
-    cone.addColorStop(0, "rgba(255,235,190,0.35)");
-    cone.addColorStop(1, "rgba(255,235,190,0)");
-    ctx.fillStyle = cone;
-    ctx.beginPath();
-    ctx.moveTo(hx, hy - H * 0.05);
-    ctx.lineTo(hx + L * 0.9, hy - H * 0.32);
-    ctx.lineTo(hx + L * 0.9, hy + H * 0.32);
-    ctx.lineTo(hx, hy + H * 0.05);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-    ctx.fillStyle = "#fff3d6";
-    ctx.beginPath();
-    ctx.arc(hx - L * 0.01, hy, L * 0.014, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  ctx.restore();
+  const [hx, hy, hw, hh] = s.head;
+  rect(ctx, x + hx, y - hy - hh, hw, hh, K.yel);
+  rect(ctx, x + hx + hw - 1, y - hy - hh, 1, hh, K.cream);
+  const [tx, ty, tw, th] = s.tail;
+  rect(ctx, x + tx, y - ty - th, tw, th, K.mag);
 }
 
-// ---------------------------------------------------------------- generic parallax helpers
-function drawRepeating(w: number, spacing: number, offset: number, drawOne: (px: number) => void) {
-  const start = -(((offset % spacing) + spacing) % spacing);
-  for (let px = start; px < w + spacing; px += spacing) drawOne(px);
+// ---------------------------------------------------------------- road
+function road(ctx: Ctx, w: number, h: number, gy: number, rh: number, asphalt: string, edge: string, dash: string, fg: string, scroll: number) {
+  rect(ctx, 0, gy, w, rh, asphalt);
+  rect(ctx, 0, gy, w, 1, edge);
+  rect(ctx, 0, gy + rh, w, 2, edge);
+  each(w, 20, scroll, (x) => rect(ctx, x, gy + Math.round(rh * 0.5), 10, 1, dash));
+  rect(ctx, 0, gy + rh + 2, w, h - gy - rh - 2, fg);
 }
 
-function skyGradient(ctx: Ctx, w: number, h: number, stops: [number, string][]) {
-  const g = ctx.createLinearGradient(0, 0, 0, h);
-  for (const [pos, color] of stops) g.addColorStop(pos, color);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, w, h);
+// ---------------------------------------------------------------- scene interface
+interface Layout {
+  gy: number; // horizon / road top
+  rh: number; // road thickness
+  carX: number;
+  carY: number; // ground contact line for the car
 }
+
+interface Scene {
+  build(w: number, h: number, lay: Layout): void;
+  draw(ctx: Ctx, w: number, h: number, t: number, lay: Layout): void;
+}
+
+const bobOf = (t: number, amp = 1) => Math.round(Math.sin(t * 0.42) * 0.5 * amp + 0.25 * amp);
 
 // ================================================================== SCENE 0: Coastal Cruiser
-function makeCoastal() {
-  const state = { scroll: 0, gulls: [{ p: 0.15 }, { p: 0.55 }, { p: 0.8 }] };
-  return function renderCoastal(ctx: Ctx, w: number, h: number, frame: number) {
-    const gY = h * 0.78;
-    skyGradient(ctx, w, h, [
-      [0, "#43304c"],
-      [0.42, "#c9707a"],
-      [0.68, "#f0973b"],
-      [1, "#f0973b"],
-    ]);
+function makeCoastal(): Scene {
+  let sky: HTMLCanvasElement;
+  return {
+    build(w, h, lay) {
+      sky = makeSky(w, h, lay.gy - 12, [K.n3, K.p1, K.p2, K.mag, K.pink, K.org], 0);
+    },
+    draw(ctx, w, h, t, lay) {
+      const { gy, rh } = lay;
+      ctx.drawImage(sky, 0, 0);
+      const sx = Math.round(w * 0.58);
+      sun(ctx, sx, gy - 30, 34, t, gy - 12);
 
-    const sunX = w * 0.66;
-    const sunY = h * 0.4;
-    const sunR = h * 0.15;
-    const sg = ctx.createRadialGradient(sunX, sunY, 2, sunX, sunY, sunR);
-    sg.addColorStop(0, "#fff2d0");
-    sg.addColorStop(0.5, "#ffcf7d");
-    sg.addColorStop(1, "rgba(255,207,125,0)");
-    ctx.fillStyle = sg;
-    ctx.beginPath();
-    ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
-    ctx.fill();
+      ridge(ctx, w, gy - 12, 26, t * 0.05, 1.3, K.n3);
+      ridge(ctx, w, gy - 12, 14, t * 0.12, 4.1, K.n2);
 
-    const oceanTop = h * 0.55;
-    const og = ctx.createLinearGradient(0, oceanTop, 0, gY);
-    og.addColorStop(0, "#7a5570");
-    og.addColorStop(1, "#4a3a63");
-    ctx.fillStyle = og;
-    ctx.fillRect(0, oceanTop, w, gY - oceanTop);
-
-    ctx.save();
-    ctx.globalAlpha = 0.5;
-    for (let wRow = 0; wRow < 5; wRow++) {
-      const wy = oceanTop + (gY - oceanTop) * (0.15 + wRow * 0.18);
-      ctx.strokeStyle = "rgba(255,224,170,0.5)";
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      const phase = state.scroll * (0.4 + wRow * 0.08);
-      for (let wx = -20; wx < w + 20; wx += 6) {
-        const yy = wy + Math.sin((wx + phase) * 0.05 + wRow) * 2.2;
-        wx === -20 ? ctx.moveTo(wx, yy) : ctx.lineTo(wx, yy);
-      }
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    ctx.strokeStyle = "rgba(30,20,30,0.55)";
-    ctx.lineWidth = 1.6;
-    state.gulls.forEach((gu, gi) => {
-      const gx = ((gu.p * w * 1.4 - state.scroll * 0.6) % (w + 120)) - 60;
-      const gy = h * 0.22 + Math.sin(frame * 0.03 + gi) * 6 + gi * 14;
-      const flap = Math.sin(frame * 0.2 + gi) * 5;
-      ctx.beginPath();
-      ctx.moveTo(gx - 8, gy - flap);
-      ctx.quadraticCurveTo(gx, gy + 4, gx + 8, gy - flap);
-      ctx.stroke();
-    });
-
-    ctx.fillStyle = "#caa06b";
-    ctx.beginPath();
-    ctx.moveTo(0, gY);
-    ctx.bezierCurveTo(w * 0.25, gY - h * 0.03, w * 0.6, gY + h * 0.02, w, gY - h * 0.01);
-    ctx.lineTo(w, h);
-    ctx.lineTo(0, h);
-    ctx.closePath();
-    ctx.fill();
-
-    drawRepeating(w, 260, state.scroll * 0.5, (px) => {
-      const by = gY - h * 0.02;
-      const th = h * 0.22;
-      const sway = Math.sin(frame * 0.016 + px * 0.02) * 0.055;
-      ctx.save();
-      ctx.translate(px, by);
-      ctx.rotate(sway);
-
-      ctx.fillStyle = "#241a2e";
-      ctx.beginPath();
-      ctx.moveTo(-4, 0);
-      ctx.quadraticCurveTo(-2, -th * 0.45, 3, -th * 0.6);
-      ctx.quadraticCurveTo(5, -th * 0.82, 6, -th);
-      ctx.lineTo(2.4, -th);
-      ctx.quadraticCurveTo(1, -th * 0.8, -0.5, -th * 0.58);
-      ctx.quadraticCurveTo(-2.5, -th * 0.28, -2.5, 0);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.strokeStyle = "rgba(0,0,0,0.4)";
-      ctx.lineWidth = 1;
-      for (let bk = 0; bk < 4; bk++) {
-        const byy = -th * (0.14 + bk * 0.17);
-        ctx.beginPath();
-        ctx.moveTo(-3 + bk * 0.5, byy);
-        ctx.lineTo(4 - bk * 0.4, byy - 3);
-        ctx.stroke();
+      // ocean
+      rect(ctx, 0, gy - 12, w, 12, K.p1);
+      for (let r = 0; r < 4; r++) {
+        const y = gy - 11 + r * 3;
+        const rw = 36 - r * 8;
+        each(rw * 2 + 40, 10 + r * 3, t * (0.2 + r * 0.05), (x) => {
+          const px0 = sx - rw + x - 20;
+          if (Math.abs(px0 - sx) < rw) rect(ctx, px0, y, 5 + r, 1, K.yel);
+        });
+        rect(ctx, 0, y + 1, w, 1, K.n3);
       }
 
-      const cx = 4;
-      const cy = -th;
-      for (let lf = 0; lf < 7; lf++) {
-        const la = (lf / 7) * Math.PI * 1.7 - Math.PI * 0.85;
-        const len = th * (0.62 + (lf % 3) * 0.09);
-        const dx = Math.cos(la);
-        const dy = Math.sin(la) * 0.75 + 0.28;
-        const midx = cx + dx * len * 0.55;
-        const midy = cy + dy * len * 0.55 - 4;
-        const endx = cx + dx * len;
-        const endy = cy + dy * len + 6;
-        ctx.fillStyle = "#241a2e";
-        ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.quadraticCurveTo(midx, midy - 6, endx, endy);
-        ctx.quadraticCurveTo(midx, midy + 5, cx, cy);
-        ctx.closePath();
-        ctx.fill();
-        if (dx > 0.15) {
-          ctx.strokeStyle = "rgba(255,206,140,0.35)";
-          ctx.lineWidth = 1.2;
-          ctx.beginPath();
-          ctx.moveTo(cx, cy);
-          ctx.quadraticCurveTo(midx, midy - 6, endx, endy);
-          ctx.stroke();
-        }
-      }
-      ctx.fillStyle = "#171020";
-      ctx.beginPath();
-      ctx.arc(cx - 2, cy + 6, 2.6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(cx + 3, cy + 8, 2.6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(cx, cy + 10, 2.6, 0, Math.PI * 2);
-      ctx.fill();
+      // palms (silhouette layer)
+      each(w + 60, 150, t * 0.7, (x, i) => palm(ctx, x, gy + 2, 52 + Math.round(hash(i) * 22), t, i, K.ink));
 
-      ctx.restore();
-    });
+      road(ctx, w, h, gy, rh, K.n2, K.cyan, K.cream, K.ink, t * 3);
+      rect(ctx, 0, gy + rh + 2, w, 1, K.mag);
 
-    const roadTop = gY - h * 0.01;
-    ctx.fillStyle = "#26201c";
-    ctx.fillRect(0, roadTop, w, h - roadTop);
-    ctx.fillStyle = "rgba(255,224,170,0.7)";
-    drawRepeating(w, 60, state.scroll * 3, (px) => {
-      ctx.fillRect(px, roadTop + (h - roadTop) * 0.5 - 1.5, 26, 3);
-    });
-
-    const L = w * 0.16;
-    const carX = w * 0.36;
-    const bob = Math.sin(frame * 0.09) * h * 0.003;
-    const scarfFlap = Math.sin(frame * 0.25) * 0.3;
-
-    ctx.save();
-    ctx.strokeStyle = "rgba(255,246,225,0.4)";
-    ctx.lineWidth = 2;
-    for (let cst = 0; cst < 3; cst++) {
-      const csy = roadTop + (h - roadTop) * (0.62 + cst * 0.09);
-      ctx.beginPath();
-      ctx.moveTo(carX - L * 0.28, csy);
-      ctx.lineTo(carX - L * 0.68 - cst * 12, csy);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    drawCar(ctx, {
-      x: carX,
-      gY: roadTop + (h - roadTop) * 0.86,
-      L,
-      type: "roadster",
-      bob,
-      wheelSpin: frame * 0.62,
-      palette: { body: "#e7d9c2", bodyLight: "#faf3e6", bodyShade: "#b7a488", glass: "rgba(40,30,26,0.5)" },
-    });
-
-    ctx.save();
-    ctx.fillStyle = "#d94f4f";
-    ctx.beginPath();
-    const fx = carX + L * 0.34;
-    const fy = roadTop + (h - roadTop) * 0.86 - L * 0.4;
-    ctx.moveTo(fx, fy);
-    ctx.quadraticCurveTo(fx - L * 0.1, fy - L * 0.02 + scarfFlap * 6, fx - L * 0.2, fy + L * 0.01);
-    ctx.quadraticCurveTo(fx - L * 0.1, fy + L * 0.05, fx, fy + L * 0.02);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-
-    state.scroll += 3.0;
+      drawCar(ctx, "roadster", { body: K.mag, shade: K.p2, hi: K.pink, glass: K.cyan, rim: K.cream }, lay.carX, lay.carY, t * 0.55, bobOf(t));
+    },
   };
 }
 
 // ================================================================== SCENE 1: Trailhead
-function makeTrail() {
-  const state = { scroll: 0 };
-  const terrain = (x: number) => Math.sin(x * 0.013) * 7 + Math.sin(x * 0.031 + 2) * 4 + Math.sin(x * 0.007 + 1) * 9;
+function makeTrail(): Scene {
+  let sky: HTMLCanvasElement;
+  const dust: { x: number; y: number; life: number }[] = [];
+  return {
+    build(w, h, lay) {
+      sky = makeSky(w, h, lay.gy, [K.n2, K.p1, K.p2, K.mag, K.org, K.yel], 0);
+      dust.length = 0;
+    },
+    draw(ctx, w, h, t, lay) {
+      const { gy, rh } = lay;
+      ctx.drawImage(sky, 0, 0);
+      sun(ctx, Math.round(w * 0.5), gy - 16, 46, t, gy);
 
-  return function renderTrail(ctx: Ctx, w: number, h: number, frame: number) {
-    const gY = h * 0.8;
-    skyGradient(ctx, w, h, [
-      [0, "#bfe1ea"],
-      [0.55, "#e9d3a3"],
-      [1, "#f0c583"],
-    ]);
+      // low desert buttes keep the sun readable above them
+      each(w + 200, 130, t * 0.12, (x, i) => mesa(ctx, x, gy, 90 + Math.round(hash(i) * 50), 16 + Math.round(hash(i + 9) * 14), K.p1, K.pink));
+      each(w + 200, 110, t * 0.35, (x, i) => mesa(ctx, x + 30, gy, 60 + Math.round(hash(i + 3) * 40), 8 + Math.round(hash(i + 5) * 12), K.n3, K.p2));
+      rect(ctx, 0, gy - 2, w, 4, K.n2);
 
-    ctx.fillStyle = "#fff8e6";
-    ctx.beginPath();
-    ctx.arc(w * 0.78, h * 0.18, h * 0.045, 0, Math.PI * 2);
-    ctx.fill();
+      each(w + 40, 170, t * 1.2, (x, i) => cactus(ctx, x, gy + 3, 26 + Math.round(hash(i) * 14), K.ink, i));
 
-    drawRepeating(w, 340, state.scroll * 0.25, (px) => {
-      ctx.fillStyle = "#c98b62";
-      ctx.beginPath();
-      ctx.moveTo(px, gY - h * 0.06);
-      ctx.lineTo(px + 60, gY - h * 0.3);
-      ctx.lineTo(px + 130, gY - h * 0.28);
-      ctx.lineTo(px + 190, gY - h * 0.08);
-      ctx.lineTo(px, gY - h * 0.06);
-      ctx.closePath();
-      ctx.fill();
-    });
-    drawRepeating(w, 260, state.scroll * 0.5, (px) => {
-      ctx.fillStyle = "#a8613f";
-      ctx.beginPath();
-      ctx.moveTo(px - 20, gY - h * 0.03);
-      ctx.lineTo(px + 40, gY - h * 0.22);
-      ctx.lineTo(px + 100, gY - h * 0.2);
-      ctx.lineTo(px + 150, gY - h * 0.02);
-      ctx.closePath();
-      ctx.fill();
-    });
+      road(ctx, w, h, gy + 2, rh, K.n1, K.org, K.yel, K.ink, t * 3.4);
+      rect(ctx, 0, gy + rh + 4, w, 1, K.mag);
 
-    ctx.fillStyle = "#9c7248";
-    ctx.beginPath();
-    ctx.moveTo(0, gY);
-    for (let tx = 0; tx <= w; tx += 12) ctx.lineTo(tx, gY - h * 0.01 - terrain(tx + state.scroll) * (h / 900));
-    ctx.lineTo(w, h);
-    ctx.lineTo(0, h);
-    ctx.closePath();
-    ctx.fill();
+      // dust kicked up behind the rear wheel
+      if (t % 3 === 0) dust.push({ x: lay.carX + 6, y: lay.carY - 3, life: 0 });
+      for (let i = dust.length - 1; i >= 0; i--) {
+        const d = dust[i];
+        d.life++;
+        d.x -= 2.2;
+        d.y -= 0.25;
+        if (d.life > 18) {
+          dust.splice(i, 1);
+          continue;
+        }
+        const s = d.life < 6 ? 3 : d.life < 12 ? 4 : 3;
+        rect(ctx, d.x, d.y - s, s, s, d.life < 6 ? K.pink : d.life < 12 ? K.p2 : K.p1);
+      }
 
-    drawRepeating(w, 180, state.scroll * 1.6, (px) => {
-      ctx.fillStyle = "#5b3f2a";
-      ctx.beginPath();
-      ctx.ellipse(px, gY + h * 0.05, 10, 6, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "#6f7d43";
-      ctx.beginPath();
-      ctx.arc(px + 6, gY + h * 0.03, 5, 0, Math.PI * 2);
-      ctx.fill();
-    });
-
-    const L = w * 0.19;
-    const carX = w * 0.34;
-    const worldX = carX + state.scroll;
-    const rearBounce = terrain(worldX + L * 0.22) * (h / 4200);
-    const frontBounce = terrain(worldX + L * 0.8) * (h / 4200);
-    const bob = (rearBounce + frontBounce) * 0.5;
-    const baseGY = gY + h * 0.02;
-
-    ctx.save();
-    const dustCount = 13;
-    for (let d = 0; d < dustCount; d++) {
-      const dp = (frame * 3.4 + d * 31) % 100;
-      const dAge = dp / 100;
-      const dx = carX + L * 0.1 - dAge * L * 1.35 + Math.sin(d) * 6;
-      const dy = baseGY - Math.abs(bob) * 4 - dAge * h * 0.06 + Math.sin(d * 3) * 4;
-      const dr = (4 + (d % 4)) * (0.5 + dAge);
-      ctx.globalAlpha = 0.32 * (1 - dAge);
-      ctx.fillStyle = "#cbb08a";
-      ctx.beginPath();
-      ctx.arc(dx, dy, dr, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-
-    drawCar(ctx, {
-      x: carX,
-      gY: baseGY,
-      L,
-      type: "truck",
-      bob,
-      wheelSpin: frame * 0.7,
-      palette: { body: "#5c6b4a", bodyLight: "#7c8c62", bodyShade: "#3c4630", glass: "rgba(30,34,26,0.55)" },
-    });
-
-    state.scroll += 4.2;
+      drawCar(ctx, "truck", { body: K.cream, shade: K.org, hi: K.yel, glass: K.n3, rim: K.yel }, lay.carX, lay.carY, t * 0.5, bobOf(t, 2));
+    },
   };
 }
 
 // ================================================================== SCENE 2: Alpine Pass
-function makeAlpine() {
-  const state = { scroll: 0 };
-  return function renderAlpine(ctx: Ctx, w: number, h: number, frame: number) {
-    const gY = h * 0.8;
-    skyGradient(ctx, w, h, [
-      [0, "#3a6a93"],
-      [0.5, "#8fb7c9"],
-      [0.8, "#f2d9a0"],
-      [1, "#f4c987"],
-    ]);
+function makeAlpine(): Scene {
+  let sky: HTMLCanvasElement;
+  const smoke: { x: number; y: number; life: number }[] = [];
+  return {
+    build(w, h, lay) {
+      sky = makeSky(w, h, lay.gy, [K.ink, K.n1, K.n2, K.n3, K.p1, K.p2], 70);
+      smoke.length = 0;
+    },
+    draw(ctx, w, h, t, lay) {
+      const { gy, rh } = lay;
+      ctx.drawImage(sky, 0, 0);
+      // twinkle
+      for (let s = 0; s < 6; s++) {
+        const sx = Math.floor(hash(s * 5.3 + Math.floor(t / 25)) * w);
+        const sy = Math.floor(hash(s * 2.9 + Math.floor(t / 25)) * gy * 0.5);
+        rect(ctx, sx, sy, 1, 1, K.cream);
+      }
+      // moon
+      const mx = Math.round(w * 0.7);
+      const my = Math.round(gy * 0.3);
+      disc(ctx, mx, my, 15, K.cream);
+      disc(ctx, mx - 5, my - 3, 3, K.pink);
+      disc(ctx, mx + 5, my + 4, 2, K.pink);
 
-    drawRepeating(w, 400, state.scroll * 0.2, (px) => {
-      ctx.fillStyle = "#7d93a8";
-      ctx.beginPath();
-      ctx.moveTo(px, gY - h * 0.1);
-      ctx.lineTo(px + 90, gY - h * 0.42);
-      ctx.lineTo(px + 150, gY - h * 0.3);
-      ctx.lineTo(px + 230, gY - h * 0.08);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = "rgba(255,255,255,0.75)";
-      ctx.beginPath();
-      ctx.moveTo(px + 70, gY - h * 0.37);
-      ctx.lineTo(px + 90, gY - h * 0.42);
-      ctx.lineTo(px + 108, gY - h * 0.36);
-      ctx.lineTo(px + 90, gY - h * 0.33);
-      ctx.closePath();
-      ctx.fill();
-    });
-    drawRepeating(w, 300, state.scroll * 0.45, (px) => {
-      ctx.fillStyle = "#3f5f52";
-      ctx.beginPath();
-      ctx.moveTo(px, gY - h * 0.02);
-      ctx.lineTo(px + 70, gY - h * 0.22);
-      ctx.lineTo(px + 160, gY - h * 0.18);
-      ctx.lineTo(px + 220, gY - h * 0.01);
-      ctx.closePath();
-      ctx.fill();
-    });
-    drawRepeating(w, 90, state.scroll * 1.3, (px) => {
-      ctx.fillStyle = "#213a30";
-      ctx.beginPath();
-      ctx.moveTo(px, gY + h * 0.06);
-      ctx.lineTo(px + 14, gY - h * 0.06);
-      ctx.lineTo(px + 28, gY + h * 0.06);
-      ctx.closePath();
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(px + 4, gY + h * 0.02);
-      ctx.lineTo(px + 14, gY - h * 0.1);
-      ctx.lineTo(px + 24, gY + h * 0.02);
-      ctx.closePath();
-      ctx.fill();
-    });
+      // far range with snow caps (cream pixels on the upper slice of each peak)
+      ridge(ctx, w, gy, 84, t * 0.08, 2.2, K.n3, true, K.p2);
+      ctx.fillStyle = K.cream;
+      for (let x = 0; x < w; x++) {
+        const wx = x + t * 0.08;
+        const v = 0.15 + 0.85 * Math.abs(Math.sin(wx / 33 + 2.2)) * (0.7 + 0.3 * Math.sin(wx / 13 + 4.4));
+        const y = Math.round(gy - 84 * v);
+        if (v > 0.78) ctx.fillRect(x, y, 1, Math.max(1, Math.round((v - 0.76) * 36)));
+      }
+      ridge(ctx, w, gy, 46, t * 0.22, 5.6, K.n1, true, K.n3);
 
-    const roadTop = gY;
-    const curve = Math.sin(frame * 0.012) * w * 0.05;
-    ctx.fillStyle = "#38352f";
-    ctx.beginPath();
-    ctx.moveTo(0, h);
-    ctx.lineTo(0, roadTop);
-    ctx.quadraticCurveTo(w * 0.5 + curve, roadTop - h * 0.02, w, roadTop);
-    ctx.lineTo(w, h);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = "rgba(230,220,205,0.6)";
-    ctx.lineWidth = 2;
-    drawRepeating(w, 70, state.scroll * 3.4, (px) => {
-      ctx.beginPath();
-      ctx.moveTo(px, roadTop + (h - roadTop) * 0.4);
-      ctx.lineTo(px + 30, roadTop + (h - roadTop) * 0.4);
-      ctx.stroke();
-    });
-    ctx.strokeStyle = "#8b8378";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(0, roadTop + 2);
-    ctx.quadraticCurveTo(w * 0.5 + curve, roadTop - h * 0.02 + 2, w, roadTop + 2);
-    ctx.stroke();
+      each(w + 40, 38, t * 1.4, (x, i) => pine(ctx, x, gy + 4, 26 + Math.round(hash(i) * 12), K.ink, K.p1));
 
-    const L = w * 0.155;
-    const carX = w * 0.4;
-    const lean = Math.sin(frame * 0.012) * 0.05;
-    const bob = Math.abs(Math.sin(frame * 0.11)) * h * 0.002;
+      road(ctx, w, h, gy + 4, rh, K.n1, K.cyan, K.cream, K.ink, t * 3.6);
+      rect(ctx, 0, gy + rh + 6, w, 1, K.mag);
 
-    ctx.save();
-    ctx.strokeStyle = "rgba(255,255,255,0.35)";
-    ctx.lineWidth = 2;
-    for (let st = 0; st < 3; st++) {
-      const sy = roadTop + (h - roadTop) * (0.55 + st * 0.08);
-      ctx.beginPath();
-      ctx.moveTo(carX - L * 0.3, sy);
-      ctx.lineTo(carX - L * 0.7 - st * 10, sy);
-      ctx.stroke();
-    }
-    ctx.restore();
+      // tire smoke while drifting
+      if (t % 2 === 0) smoke.push({ x: lay.carX + 8, y: lay.carY - 2, life: 0 });
+      for (let i = smoke.length - 1; i >= 0; i--) {
+        const p = smoke[i];
+        p.life++;
+        p.x -= 2.6;
+        p.y -= 0.35;
+        if (p.life > 26) {
+          smoke.splice(i, 1);
+          continue;
+        }
+        const r = p.life < 8 ? 3 : p.life < 16 ? 5 : 6;
+        disc(ctx, p.x, p.y - r, r, p.life < 8 ? K.cream : p.life < 16 ? K.pink : K.p2);
+      }
 
-    drawCar(ctx, {
-      x: carX,
-      gY: roadTop + (h - roadTop) * 0.86,
-      L,
-      type: "coupe",
-      bob,
-      wheelSpin: frame * 0.85,
-      lean,
-      palette: { body: "#b23a2e", bodyLight: "#d9584a", bodyShade: "#7a2018", glass: "rgba(20,22,24,0.6)" },
-    });
-
-    state.scroll += 3.4;
+      drawCar(ctx, "coupe", { body: K.cyan, shade: K.p1, hi: K.cream, glass: K.n2, rim: K.cream }, lay.carX, lay.carY, t * 0.6, bobOf(t));
+    },
   };
 }
 
 // ================================================================== SCENE 3: After Hours
-const NEON_SIGNS = [
-  { text: "DINER", color: "#ff5da2" },
-  { text: "OPEN", color: "#4fd3ff" },
-  { text: "24 HR", color: "#ffb340" },
-  { text: "MOTEL", color: "#ff5da2" },
-  { text: "BAR", color: "#7dffb0" },
-  { text: "TAXI", color: "#4fd3ff" },
-];
+function makeNight(): Scene {
+  let sky: HTMLCanvasElement;
+  const drops = Array.from({ length: 90 }, (_, i) => ({ x: hash(i * 2.3), y: hash(i * 5.1), s: 2 + hash(i) * 2 }));
+  const lit = [K.yel, K.cyan, K.pink, K.yel];
+  return {
+    build(w, h, lay) {
+      sky = makeSky(w, h, lay.gy, [K.ink, K.n1, K.n2, K.n3, K.p1], 0);
+    },
+    draw(ctx, w, h, t, lay) {
+      const { gy, rh } = lay;
+      ctx.drawImage(sky, 0, 0);
+      sun(ctx, Math.round(w * 0.3), gy - 16, 26, t, gy - 6);
 
-function drawSkyline(ctx: Ctx, w: number, gY: number, scroll: number, frame: number, forReflection: boolean) {
-  drawRepeating(w, 128, scroll, (px) => {
-    const seed = Math.floor((px + scroll) / 128) + Math.round(px * 0.001);
-    let bh = 46 + Math.abs(Math.sin(seed * 12.9898)) * 120;
-    const bw = 58 + Math.abs(Math.sin(seed * 4.21)) * 30;
-    const tower = Math.abs(Math.sin(seed * 7.7)) > 0.82;
-    if (tower) bh += 70;
-    const depthFade = 1 - clamp((bh - 40) / 200, 0, 0.35);
+      // far skyline, then near skyline
+      each(w + 40, 22, t * 0.3, (x, i) => building(ctx, x, gy, 20, 24 + Math.round(hash(i) * 40), K.n3, i, t, lit));
+      each(w + 80, 34, t * 0.9, (x, i) => {
+        const hh = 40 + Math.round(hash(i + 50) * 60);
+        building(ctx, x, gy, 30, hh, K.n1, i + 50, t, lit);
+        if (hash(i + 77) > 0.7) {
+          const c = hash(i + 78) > 0.5 ? K.mag : K.cyan;
+          const on = Math.floor(t / 14 + i) % 6 !== 0;
+          if (on) {
+            rect(ctx, x + 4, gy - hh - 7, 22, 1, c);
+            rect(ctx, x + 4, gy - hh - 1, 22, 1, c);
+            rect(ctx, x + 4, gy - hh - 7, 1, 7, c);
+            rect(ctx, x + 25, gy - hh - 7, 1, 7, c);
+          }
+        }
+      });
 
-    ctx.fillStyle = `rgba(12,9,15,${depthFade})`;
-    ctx.fillRect(px, gY - bh, bw, bh + 24);
-    if (tower) {
-      ctx.fillStyle = `rgba(12,9,15,${depthFade})`;
-      ctx.fillRect(px + bw * 0.32, gY - bh - 16, bw * 0.36, 16);
-    }
+      road(ctx, w, h, gy, rh, K.void, K.mag, K.p2, K.void, t * 3.8);
 
-    const cols = Math.max(2, Math.floor(bw / 13));
-    const rows = Math.max(2, Math.floor(bh / 15));
-    for (let cx0 = 0; cx0 < cols; cx0++) {
-      for (let ry0 = 0; ry0 < rows; ry0++) {
-        const wh = Math.abs(Math.sin(seed * 91.7 + cx0 * 12.9 + ry0 * 78.2));
-        if (wh < 0.42) continue;
-        const warm = Math.sin(seed * 3.1 + cx0 * 5.2) > -0.2;
-        const flicker = wh > 0.94 ? 0.5 + 0.5 * Math.sin(frame * 0.15 + cx0 + ry0) : 1;
-        ctx.fillStyle = (warm ? "rgba(255,196,120," : "rgba(160,210,255,") + 0.55 * flicker + ")";
-        ctx.fillRect(px + 7 + cx0 * 13, gY - bh + 10 + ry0 * 15, 6, 8);
+      // neon reflections on the wet road
+      each(w + 60, 34, t * 0.9, (x, i) => {
+        if (hash(i + 77) > 0.4) {
+          const c = hash(i + 78) > 0.5 ? K.mag : K.cyan;
+          for (let r = 1; r < rh; r += 2) rect(ctx, x + 6 + ((r + Math.floor(t / 4)) % 3), gy + r, 12 - r / 3, 1, c);
+        }
+      });
+
+      // headlight cone
+      const hx = lay.carX + CARS.gt.L;
+      const hy = lay.carY - 10;
+      for (let r = 0; r < 14; r++) {
+        const len = 50 - r * 2;
+        for (let k = (r + t) % 2; k < len; k += 2) rect(ctx, hx + k, hy - 6 + r, 1, 1, K.yel);
       }
-    }
-  });
 
-  if (!forReflection) {
-    drawRepeating(w, 384, scroll, (px) => {
-      const idx = Math.abs(Math.floor(px / 384)) % NEON_SIGNS.length;
-      const sign = NEON_SIGNS[idx];
-      const flick = idx === 2 ? 0.55 + 0.45 * Math.sin(frame * 0.4) : 1;
-      // one glow pass, not two — shadowBlur is one of the pricier canvas ops
-      // and a second larger-radius pass added little visually for 2x the cost
-      ctx.save();
-      ctx.font = "700 15px 'Archivo', sans-serif";
-      ctx.textBaseline = "middle";
-      ctx.globalAlpha = 0.85 * flick;
-      ctx.fillStyle = sign.color;
-      ctx.shadowColor = sign.color;
-      ctx.shadowBlur = 16;
-      ctx.fillText(sign.text, px + 24, gY - 96);
-      ctx.restore();
-    });
-  }
-}
+      // underglow
+      for (let k = 0; k < CARS.gt.L - 12; k += 2) rect(ctx, lay.carX + 6 + k + (t % 2), lay.carY - 1, 1, 1, K.cyan);
 
-function makeNight() {
-  const rain = Array.from({ length: 70 }, () => ({
-    x: Math.random(),
-    y: Math.random(),
-    sp: 0.6 + Math.random() * 0.6,
-    len: 8 + Math.random() * 10,
-  }));
-  const state = { scroll: 0 };
+      drawCar(ctx, "gt", { body: K.yel, shade: K.org, hi: K.cream, glass: K.n2, rim: K.cyan }, lay.carX, lay.carY, t * 0.6, bobOf(t));
 
-  return function renderNight(ctx: Ctx, w: number, h: number, frame: number) {
-    const gY = h * 0.8;
-    skyGradient(ctx, w, h, [
-      [0, "#07060a"],
-      [0.6, "#120e1c"],
-      [1, "#241626"],
-    ]);
-
-    drawSkyline(ctx, w, gY, state.scroll * 0.35, frame, false);
-
-    const haze = ctx.createLinearGradient(0, gY - h * 0.12, 0, gY);
-    haze.addColorStop(0, "rgba(36,22,38,0)");
-    haze.addColorStop(1, "rgba(60,32,52,0.55)");
-    ctx.fillStyle = haze;
-    ctx.fillRect(0, gY - h * 0.12, w, h * 0.12);
-
-    ctx.fillStyle = "#0c0a10";
-    ctx.fillRect(0, gY, w, h - gY);
-
-    // Mirrored skyline for the wet-road reflection. This used to run through
-    // ctx.filter = 'blur(...)' for softness, but canvas filter blur is one
-    // of the most expensive operations in Chromium's software rasterizer —
-    // applied to a full-width region every frame it was the single biggest
-    // contributor to this scene lagging on a large desktop canvas. Low alpha
-    // plus the tint gradient right below reads as "reflection" well enough
-    // without it.
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, gY, w, h - gY);
-    ctx.clip();
-    ctx.globalAlpha = 0.22;
-    ctx.translate(0, gY * 2);
-    ctx.scale(1, -1);
-    drawSkyline(ctx, w, gY, state.scroll * 0.35, frame, true);
-    ctx.restore();
-
-    const refl = ctx.createLinearGradient(0, gY, 0, h);
-    refl.addColorStop(0, "rgba(255,93,162,0.14)");
-    refl.addColorStop(0.5, "rgba(79,211,255,0.08)");
-    refl.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = refl;
-    ctx.fillRect(0, gY, w, h - gY);
-    ctx.fillStyle = "rgba(230,220,230,0.5)";
-    drawRepeating(w, 64, state.scroll * 3, (px) => {
-      ctx.fillRect(px, gY + (h - gY) * 0.5 - 1.5, 24, 3);
-    });
-
-    for (let pi = 0; pi < 4; pi++) {
-      const period = 140;
-      const t = (frame * 1.2 + pi * 47) % period;
-      const pAlpha = 0.22 * (1 - t / period);
-      const px0 = (w * (0.15 + pi * 0.23)) % w;
-      const py0 = gY + (h - gY) * (0.35 + (pi % 2) * 0.3);
-      ctx.strokeStyle = `rgba(210,220,235,${pAlpha})`;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.ellipse(px0, py0, t * 0.35, t * 0.12, 0, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    const L = w * 0.165;
-    const carX = w * 0.37;
-    const bob = Math.sin(frame * 0.1) * h * 0.0018;
-
-    ctx.save();
-    ctx.strokeStyle = "rgba(255,120,80,0.45)";
-    ctx.lineWidth = 2;
-    for (let nst = 0; nst < 3; nst++) {
-      const nsy = gY + (h - gY) * (0.6 + nst * 0.08);
-      ctx.beginPath();
-      ctx.moveTo(carX - L * 0.26, nsy);
-      ctx.lineTo(carX - L * 0.7 - nst * 12, nsy);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    drawCar(ctx, {
-      x: carX,
-      gY: gY + (h - gY) * 0.84,
-      L,
-      type: "gt",
-      bob,
-      wheelSpin: frame * 0.75,
-      headlights: true,
-      taillightGlow: "#ff4d4d",
-      palette: { body: "#232733", bodyLight: "#3a4152", bodyShade: "#111319", glass: "rgba(10,12,16,0.75)" },
-    });
-
-    ctx.strokeStyle = "rgba(210,220,235,0.35)";
-    ctx.lineWidth = 1;
-    for (const drop of rain) {
-      const ry = (drop.y * h + frame * drop.sp * 6) % h;
-      const rx = drop.x * w - 20 + ry * 0.06;
-      ctx.beginPath();
-      ctx.moveTo(rx, ry);
-      ctx.lineTo(rx - 4, ry + drop.len);
-      ctx.stroke();
-    }
-
-    state.scroll += 3.0;
+      // rain
+      for (const d of drops) {
+        const y = mod(d.y * h + t * d.s, h);
+        const x = mod(d.x * w - t * 0.6, w);
+        rect(ctx, x, y, 1, 3, K.p2);
+      }
+    },
   };
 }
 
 // ---------------------------------------------------------------- component
 export function HeroScene() {
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRefs = [
     useRef<HTMLCanvasElement | null>(null),
     useRef<HTMLCanvasElement | null>(null),
@@ -907,63 +656,110 @@ export function HeroScene() {
   const activeRef = useRef(0);
 
   useEffect(() => {
+    const stage = stageRef.current!;
     const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const renderers = [makeCoastal(), makeTrail(), makeAlpine(), makeNight()];
+    const scenes = [makeCoastal(), makeTrail(), makeAlpine(), makeNight()];
+    const built: ({ w: number; h: number } | null)[] = [null, null, null, null];
     let frame = 0;
+    let last = 0;
     let rafId = 0;
 
-    // Only the on-screen scene is ever drawn. The other three sit idle —
-    // each scene keeps its own scroll/particle state in a closure, so it
-    // simply resumes from wherever it left off next time it's active,
-    // with no visible discontinuity (it's fading in from scratch anyway).
-    // Rendering all four every frame regardless of visibility was the
-    // main cause of this being slow on a large desktop canvas: 4x the
-    // fill-rate work for 3 layers nobody can see.
-    function tick() {
-      frame++;
+    function layoutFor(w: number, h: number, cssW: number): Layout {
+      const compact = cssW < 1100;
+      const gy = Math.round(h * (compact ? 0.4 : 0.55));
+      const rh = 30;
+      const carX = compact ? Math.round(w * 0.5 - 32) : Math.round(w * 0.62);
+      return { gy, rh, carX, carY: gy + rh - 6 };
+    }
+
+    function render() {
       const i = activeRef.current;
       const canvas = canvasRefs[i].current;
-      const ctx = canvas && canvas.getContext("2d");
-      if (canvas && ctx) {
-        const size = ensureSize(canvas);
-        ctx.save();
-        renderers[i](ctx, size.w, size.h, frame);
-        ctx.restore();
+      if (!canvas) return;
+      const rect0 = stage.getBoundingClientRect();
+      const cssW = Math.max(1, Math.round(rect0.width));
+      const cssH = Math.max(1, Math.round(rect0.height));
+      // integer upscale factor so every logical pixel is the same square size
+      const S = Math.max(3, Math.min(6, Math.round(cssH / 165)));
+      const w = Math.ceil(cssW / S);
+      const h = Math.ceil(cssH / S);
+      const lay = layoutFor(w, h, cssW);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+        canvas.style.width = `${w * S}px`;
+        canvas.style.height = `${h * S}px`;
+        built.fill(null);
       }
-      if (!reduced) rafId = requestAnimationFrame(tick);
+      const b = built[i];
+      if (!b || b.w !== w || b.h !== h) {
+        scenes[i].build(w, h, lay);
+        built[i] = { w, h };
+      }
+      const ctx = canvas.getContext("2d")!;
+      ctx.imageSmoothingEnabled = false;
+      scenes[i].draw(ctx, w, h, frame, lay);
     }
-    tick();
+
+    function tick(now: number) {
+      if (now - last >= 33) {
+        last = now;
+        frame++;
+        render();
+      }
+      rafId = requestAnimationFrame(tick);
+    }
+
+    if (reduced) {
+      frame = 200;
+      render();
+    } else {
+      rafId = requestAnimationFrame(tick);
+    }
 
     let intervalId: number | undefined;
     if (!reduced) {
       intervalId = window.setInterval(() => {
-        setActive((prev) => {
-          const next = (prev + 1) % SCENES.length;
-          activeRef.current = next;
-          return next;
-        });
-      }, 7500);
+        // keep the ref and the state in step without side effects inside a state updater
+        const next = (activeRef.current + 1) % SCENES.length;
+        activeRef.current = next;
+        setActive(next);
+      }, 8000);
     }
+
+    const onResize = () => {
+      built.fill(null);
+      if (reduced) render();
+    };
+    window.addEventListener("resize", onResize);
 
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
       if (intervalId) window.clearInterval(intervalId);
+      window.removeEventListener("resize", onResize);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (
-    <div className="hero-scene-stage">
+    <div className="hero-scene-stage" ref={stageRef} aria-hidden="true">
       {SCENES.map((scene, i) => (
         <div key={scene.id} className={`hero-scene-layer${i === active ? " active" : ""}`}>
           <canvas ref={canvasRefs[i]} />
-          <div className="hero-scene-tag">
-            <span className="dash" />
-            <b>{scene.title}</b>
-            {scene.sub}
-          </div>
         </div>
       ))}
+      <div className="hero-stage-tag" aria-hidden="true">
+        <span className="hero-stage-num">
+          STAGE {active + 1}/{SCENES.length}
+        </span>
+        <b>{SCENES[active].title}</b>
+        <span>{SCENES[active].sub}</span>
+        <span className="hero-stage-dots">
+          {SCENES.map((s, i) => (
+            <i key={s.id} className={i === active ? "on" : ""} />
+          ))}
+        </span>
+      </div>
     </div>
   );
 }
