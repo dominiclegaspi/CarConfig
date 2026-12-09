@@ -115,34 +115,32 @@ h1, h2, h3, p { margin: 0; }
 .btn.sm:active:not(:disabled) { transform: translateY(3px); }
 
 /* ---------------------------------------------------------------- landing hero */
-/* scene band on top, text set directly on the page below it (no panel) */
-.hero { background: var(--ink); min-height: calc(100vh - var(--header-h)); display: flex; flex-direction: column; }
+/* full-bleed scene; title centred over the sky, call to action centred below the road */
+.hero { position: relative; overflow: hidden; background: var(--ink); height: calc(100vh - var(--header-h)); min-height: 560px; }
 
-.hero-scene-stage {
-  position: relative; flex: none; overflow: hidden; background: var(--ink);
-  height: clamp(300px, 54vh, 640px); border-bottom: var(--bw) solid var(--n3);
-}
+.hero-scene-stage { position: absolute; inset: 0; overflow: hidden; background: var(--ink); }
 .hero-scene-layer { position: absolute; inset: 0; opacity: 0; transition: opacity 0.5s steps(4); }
 .hero-scene-layer.active { opacity: 1; z-index: 1; }
 .hero-scene-layer canvas { position: absolute; left: 0; top: 0; display: block; image-rendering: pixelated; }
 
-.hero-content {
-  display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px clamp(24px, 5vw, 80px);
-  align-items: center; padding: clamp(24px, 4vw, 48px) clamp(16px, 4vw, 56px); flex: 1;
+.hero-overlay {
+  position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; justify-content: space-between;
+  align-items: center; text-align: center; padding: clamp(28px, 7vh, 72px) 20px clamp(24px, 5vh, 48px);
+  pointer-events: none;
 }
-.hero-content h1 {
-  font-size: clamp(2.2rem, 4.6vw, 3.4rem); line-height: 1; font-weight: 400; color: var(--cream);
-  text-wrap: balance;
+.hero-overlay > * { pointer-events: auto; }
+.hero-overlay h1 {
+  font-size: clamp(2.4rem, 6vw, 4.6rem); line-height: 1; font-weight: 400; color: var(--cream);
+  text-shadow: 2px 0 var(--void), -2px 0 var(--void), 0 2px var(--void), 0 -2px var(--void), 2px 2px var(--void), -2px -2px var(--void), 2px -2px var(--void), -2px 2px var(--void); text-wrap: balance; max-width: 16ch; margin: 0 auto 14px;
 }
-.hero-content h1 em { font-style: normal; color: var(--yel); }
-.hero-body { display: flex; flex-direction: column; gap: 20px; align-items: flex-start; }
-.hero-lede { font-size: 23px; line-height: 1.35; color: var(--dim); max-width: 44ch; }
-.hero-actions { display: flex; gap: 16px; flex-wrap: wrap; }
+.hero-overlay h1 em { font-style: normal; color: var(--yel); }
+.hero-sub { font-size: 22px; color: var(--cream); text-shadow: 2px 0 var(--void), -2px 0 var(--void), 0 2px var(--void), 0 -2px var(--void), 2px 2px var(--void), -2px -2px var(--void), 2px -2px var(--void), -2px 2px var(--void); letter-spacing: 0.04em; }
+.hero-cta { display: flex; flex-direction: column; align-items: center; gap: 14px; width: min(520px, 100%); }
+.hero-cta .btn-primary { width: 100%; font-size: 26px; padding: 14px 20px; letter-spacing: 0.2em; background: var(--void); color: var(--mag); border-color: var(--mag); }
+.hero-cta .btn-primary:hover:not(:disabled) { background: var(--mag); color: var(--void); }
+.hero-link { background: none; border: 0; color: var(--dim); font-size: 21px; letter-spacing: 0.06em; cursor: pointer; padding: 4px 8px; }
+.hero-link:hover { color: var(--cyan); }
 
-@media (max-width: 900px) {
-  .hero-scene-stage { height: min(40vh, 320px); }
-  .hero-content { grid-template-columns: 1fr; }
-}
 @media (prefers-reduced-motion: reduce) { .hero-scene-layer { transition: none; } }
 
 /* ---------------------------------------------------------------- wizard */
