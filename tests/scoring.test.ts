@@ -112,3 +112,29 @@ test("ranking is stable-sorted descending by matchScore", () => {
     assert.ok(ranked[i - 1].matchScore >= ranked[i].matchScore, "results must be sorted descending");
   }
 });
+
+test("subscores do not depend on how narrow the candidate set is", () => {
+  const prefs = mergePreferences({ budgetMax: 40000 });
+  const camry = vehicles.find((v) => v.id === "toyota-camry")!;
+  const alone = scoreCandidates([camry], prefs, vehicles)[0];
+  const withSlowCars = scoreCandidates(vehicles.filter((v) => v.zeroToSixty > 7.5 || v.id === camry.id), prefs, vehicles).find(
+    (s) => s.vehicle.id === camry.id
+  )!;
+  assert.deepEqual(alone.subScores, withSlowCars.subScores);
+  assert.ok(alone.subScores.performance < 50, "an ordinary sedan should not score as high performance");
+});
+
+test("identical ratings across all candidates are not given a made-up neutral score", () => {
+  const evs = vehicles.filter((v) => v.fuelType === "ev" && v.safetyRating === 5);
+  const scored = scoreCandidates(evs, mergePreferences({}), vehicles);
+  assert.ok(scored.every((s) => s.subScores.safety === 100), "5-star cars should score 100 on safety");
+});
+
+test("cars priced above the budget are penalised against cars inside it", () => {
+  const prefs = mergePreferences({ budgetMax: 22000, priorities: ["fuelEconomy"] });
+  const r = recommend(vehicles, prefs, 20);
+  const inside = r.results.filter((s) => (s.vehicle.priceMin + s.vehicle.priceMax) / 2 <= 22000);
+  const over = r.results.filter((s) => (s.vehicle.priceMin + s.vehicle.priceMax) / 2 > 26000);
+  for (const o of over) assert.ok(o.hardFilterNotes.some((n) => n.includes("above your budget")));
+  if (inside.length && over.length) assert.ok(inside[0].matchScore > over[0].matchScore - 1);
+});

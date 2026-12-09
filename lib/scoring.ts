@@ -152,6 +152,25 @@ export function applyHardFilters(all: Vehicle[], prefs: Preferences): HardFilter
     return { candidates, relaxedConstraints };
   }
 
+  // Attempt 2b: widen budget further but keep everything else. Someone who asked
+  // for a sports car on a tight budget should see the cheapest sports cars a bit
+  // over budget before we drop the body type they asked for.
+  tolerance = 0.35;
+  candidates = all.filter(
+    (v) =>
+      passesBudget(v, tolerance) &&
+      passesSeats(v) &&
+      passesBodyType(v) &&
+      passesDrivetrain(v) &&
+      passesFuel(v) &&
+      passesDealbreakers(v)
+  );
+  if (candidates.length >= 3) {
+    relaxedConstraints.push("Few cars fit your budget exactly, so some options are priced above it.");
+    return { candidates, relaxedConstraints };
+  }
+  tolerance = 0.2;
+
   // Attempt 3: drop drivetrain + fuel constraints (keep body type/seats/budget).
   candidates = all.filter(
     (v) => passesBudget(v, tolerance) && passesSeats(v) && passesBodyType(v) && passesDealbreakers(v)
@@ -217,14 +236,34 @@ function extractDealbreakerTokens(text: string): string[] {
   return knownTokens.filter((tok) => lower.includes(tok));
 }
 
-/** Min-max normalize a numeric field across the candidate set to 0-100. */
-function percentileNormalize(values: number[], value: number, invert = false): number {
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  if (max - min < 1e-9) return 75; // all candidates tied on this metric — neutral-high score
-  let pct = ((value - min) / (max - min)) * 100;
-  if (invert) pct = 100 - pct;
-  return clamp(pct, 0, 100);
+/**
+ * Percentile rank of `value` within `reference` (0-100, ties share the middle
+ * of their range). Used for open-ended specs (hp, 0-60, cargo, fuel cost) and
+ * computed against the WHOLE catalog, not just the filtered candidates, so a
+ * Camry is not called "high performance" just because every other candidate
+ * is a minivan.
+ */
+function percentileRank(reference: number[], value: number, invert = false): number {
+  if (reference.length === 0) return 50;
+  let below = 0;
+  let equal = 0;
+  for (const r of reference) {
+    if (r < value) below++;
+    else if (r === value) equal++;
+  }
+  const pct = ((below + equal / 2) / reference.length) * 100;
+  return clamp(invert ? 100 - pct : pct, 0, 100);
+}
+
+/** Rating fields use fixed, absolute scales so 4.8/5 reliability always reads as high. */
+const reliabilityPoints = (r: number) => clamp(((r - 2.5) / 2.5) * 100, 0, 100); // 2.5 -> 0, 5 -> 100
+const safetyPoints = (r: number) => clamp(((r - 3) / 2) * 100, 0, 100); // 3 stars -> 0, 5 -> 100
+const fivePointPoints = (r: number) => clamp(((r - 2) / 3) * 100, 0, 100); // 2 -> 0, 5 -> 100
+const segmentPoints = (seg: Vehicle["segment"]) => ((SEGMENT_RANK[seg] - 1) / 3) * 100;
+
+function fuelCostPerMile(v: Vehicle): number {
+  if (v.fuelType === "ev") return ASSUMED_ELECTRICITY_PRICE_PER_KWH / ASSUMED_EV_EFFICIENCY_MI_PER_KWH;
+  return ASSUMED_GAS_PRICE_PER_GAL / (v.mpgCombined ?? 25);
 }
 
 function clamp(n: number, lo: number, hi: number) {
@@ -260,71 +299,57 @@ function estimateOwnership(v: Vehicle, prefs: Preferences): OwnershipEstimate {
 }
 
 /**
- * Step 2: compute 0-100 subscores for every candidate, normalized *within
- * the candidate set* (percentile-style, matching the approach used for the
- * NBA player-similarity project) rather than against a fixed global scale.
- * This means "efficiency" among a set of trucks is judged against other
- * trucks, not against a Prius — which keeps comparisons meaningful.
+ * Step 2: compute 0-100 subscores for every candidate.
+ *
+ * Open-ended specs are percentile-ranked against `reference` (the full catalog
+ * by default is passed in by recommend()), and ratings use fixed absolute
+ * scales. Scores therefore mean the same thing no matter how narrow the
+ * filtered candidate set is. When `reference` is omitted the candidates are
+ * their own reference (used by tests).
  */
-export function scoreCandidates(candidates: Vehicle[], prefs: Preferences): ScoredVehicle[] {
+export function scoreCandidates(
+  candidates: Vehicle[],
+  prefs: Preferences,
+  reference: Vehicle[] = candidates
+): ScoredVehicle[] {
   if (candidates.length === 0) return [];
 
-  const hp = candidates.map((v) => v.horsepower);
-  const zeroToSixty = candidates.map((v) => v.zeroToSixty);
-  const cargo = candidates.map((v) => v.cargoCuFt);
-  const seats = candidates.map((v) => v.seats);
-  const tech = candidates.map((v) => v.techScore);
-  const comfort = candidates.map((v) => v.comfortScore);
-  const reliability = candidates.map((v) => v.reliabilityScore);
-  const safety = candidates.map((v) => v.safetyRating);
-  const segmentRank = candidates.map((v) => SEGMENT_RANK[v.segment]);
-  const avgPrice = candidates.map((v) => (v.priceMin + v.priceMax) / 2);
+  const hp = reference.map((v) => v.horsepower);
+  const zeroToSixty = reference.map((v) => v.zeroToSixty);
+  const cargo = reference.map((v) => v.cargoCuFt);
+  const seats = reference.map((v) => v.seats);
+  const fuelCost = reference.map(fuelCostPerMile);
 
-  // "Efficiency" is fuel-cost-per-mile so gas, hybrid, and EV compare fairly.
-  const efficiency = candidates.map((v) => {
-    if (v.fuelType === "ev") return ASSUMED_ELECTRICITY_PRICE_PER_KWH / ASSUMED_EV_EFFICIENCY_MI_PER_KWH;
-    const mpg = v.mpgCombined ?? 25;
-    return ASSUMED_GAS_PRICE_PER_GAL / mpg;
-  });
+  const performanceOf = (v: Vehicle) =>
+    percentileRank(hp, v.horsepower) * 0.45 + percentileRank(zeroToSixty, v.zeroToSixty, true) * 0.55;
 
-  const ownershipEstimates = candidates.map((v) => estimateOwnership(v, prefs));
-  const totalOwnership = ownershipEstimates.map((o) => o.estTotalPerYear);
+  // "Raw quality" is the numerator of the value ratio: an unweighted blend of
+  // the specs that matter regardless of user priorities.
+  const qualityOf = (v: Vehicle) =>
+    (performanceOf(v) +
+      reliabilityPoints(v.reliabilityScore) +
+      safetyPoints(v.safetyRating) +
+      fivePointPoints(v.comfortScore)) /
+    4;
+  const priceOf = (v: Vehicle) => Math.max((v.priceMin + v.priceMax) / 2, 1);
+  const qualityPerDollar = reference.map((v) => qualityOf(v) / priceOf(v));
+  const referenceOwnership = reference.map((v) => estimateOwnership(v, prefs).estTotalPerYear);
 
-  // "Raw quality" used as the numerator of the value ratio: an unweighted
-  // blend of the specs that matter regardless of user priorities.
-  const rawQuality = candidates.map((v, i) => {
-    const perf = percentileNormalize(hp, hp[i]) * 0.5 + percentileNormalize(zeroToSixty, zeroToSixty[i], true) * 0.5;
-    const rel = percentileNormalize(reliability, reliability[i]);
-    const saf = percentileNormalize(safety, safety[i]);
-    const cmf = percentileNormalize(comfort, comfort[i]);
-    return (perf + rel + saf + cmf) / 4;
-  });
-
-  const scored: ScoredVehicle[] = candidates.map((v, i) => {
-    const performance =
-      percentileNormalize(hp, hp[i]) * 0.45 + percentileNormalize(zeroToSixty, zeroToSixty[i], true) * 0.55;
-    const cargoSpace = percentileNormalize(cargo, cargo[i]) * 0.6 + percentileNormalize(seats, seats[i]) * 0.4;
-    const luxury = percentileNormalize(segmentRank, segmentRank[i]);
-    const reliabilityScore = percentileNormalize(reliability, reliability[i]);
-    const safetyScore = percentileNormalize(safety, safety[i]);
-    const technology = percentileNormalize(tech, tech[i]);
-    const comfortScore = percentileNormalize(comfort, comfort[i]);
-    const efficiencyScore = percentileNormalize(efficiency, efficiency[i], true);
+  const scored: ScoredVehicle[] = candidates.map((v) => {
+    const ownership = estimateOwnership(v, prefs);
     const value =
-      percentileNormalize(
-        rawQuality.map((q, j) => q / Math.max(avgPrice[j], 1)),
-        rawQuality[i] / Math.max(avgPrice[i], 1)
-      ) * 0.7 + percentileNormalize(totalOwnership, totalOwnership[i], true) * 0.3;
+      percentileRank(qualityPerDollar, qualityOf(v) / priceOf(v)) * 0.7 +
+      percentileRank(referenceOwnership, ownership.estTotalPerYear, true) * 0.3;
 
     const subScores: SubScores = {
-      performance: round1(performance),
-      reliability: round1(reliabilityScore),
-      efficiency: round1(efficiencyScore),
-      cargoSpace: round1(cargoSpace),
-      safety: round1(safetyScore),
-      technology: round1(technology),
-      comfort: round1(comfortScore),
-      luxury: round1(luxury),
+      performance: round1(performanceOf(v)),
+      reliability: round1(reliabilityPoints(v.reliabilityScore)),
+      efficiency: round1(percentileRank(fuelCost, fuelCostPerMile(v), true)),
+      cargoSpace: round1(percentileRank(cargo, v.cargoCuFt) * 0.6 + percentileRank(seats, v.seats) * 0.4),
+      safety: round1(safetyPoints(v.safetyRating)),
+      technology: round1(fivePointPoints(v.techScore)),
+      comfort: round1(fivePointPoints(v.comfortScore)),
+      luxury: round1(segmentPoints(v.segment)),
       value: round1(value),
     };
 
@@ -333,7 +358,7 @@ export function scoreCandidates(candidates: Vehicle[], prefs: Preferences): Scor
       matchScore: 0, // filled in by rankByWeightedScore
       subScores,
       weightedContributions: {},
-      ownership: ownershipEstimates[i],
+      ownership,
       reasons: [],
       tradeoffs: [],
       hardFilterNotes: [],
@@ -428,7 +453,10 @@ export function rankByWeightedScore(
   for (const sv of scored) {
     const subVec = SUBSCORE_KEYS.map((k) => sv.subScores[k]);
     const weightedSum = SUBSCORE_KEYS.reduce((s, k) => s + sv.subScores[k] * weights[k], 0);
-    const similarity = cosineSimilarity(weightVec, subVec); // 0..1-ish
+    // Cosine similarity of two all-positive vectors is almost always 0.7-0.99, which
+    // would add a near-constant bonus. Rescale 0.5..1 onto 0..100 so it only rewards
+    // cars whose *shape* of strengths matches what the user cares about.
+    const similarity = clamp((cosineSimilarity(weightVec, subVec) - 0.5) / 0.5, 0, 1);
     sv.matchScore = round1(clamp(weightedSum * 0.85 + similarity * 100 * 0.15, 0, 100));
 
     const contributions: Partial<Record<keyof SubScores, number>> = {};
@@ -453,6 +481,33 @@ const SUBSCORE_LABELS: Record<keyof SubScores, string> = {
   value: "Value for money",
 };
 
+/** Real numbers for each factor, so explanations quote specs instead of abstract scores. */
+function describeFactor(key: keyof SubScores, sv: ScoredVehicle): string {
+  const v = sv.vehicle;
+  switch (key) {
+    case "performance":
+      return `0-60 in ${v.zeroToSixty}s with ${v.horsepower} hp`;
+    case "reliability":
+      return `${v.reliabilityScore}/5 predicted reliability`;
+    case "efficiency":
+      return v.fuelType === "ev"
+        ? `all-electric, about $${sv.ownership.estFuelCostPerYear.toLocaleString()}/yr in energy`
+        : `${v.mpgCombined ?? "?"} mpg combined`;
+    case "cargoSpace":
+      return `${v.cargoCuFt} cu ft of cargo space, seats ${v.seats}`;
+    case "safety":
+      return `${v.safetyRating}/5 safety rating`;
+    case "technology":
+      return `${v.techScore}/5 for technology`;
+    case "comfort":
+      return `${v.comfortScore}/5 for comfort`;
+    case "luxury":
+      return `${v.segment} segment`;
+    case "value":
+      return `about $${sv.ownership.estTotalPerYear.toLocaleString()}/yr to run (fuel, upkeep, insurance)`;
+  }
+}
+
 /** Step 4: generate the human-readable "why this fits" / tradeoffs bullets. */
 export function explain(sv: ScoredVehicle, prefs: Preferences, weights: Record<keyof SubScores, number>) {
   const byContribution = SUBSCORE_KEYS.slice().sort(
@@ -465,22 +520,27 @@ export function explain(sv: ScoredVehicle, prefs: Preferences, weights: Record<k
   if (v.priceMin <= prefs.budgetMax && v.priceMax >= prefs.budgetMin) {
     reasons.push(`Fits your $${prefs.budgetMin.toLocaleString()}–$${prefs.budgetMax.toLocaleString()} budget (est. $${midPrice.toLocaleString()}).`);
   } else {
-    reasons.push(`Slightly outside your stated budget (est. $${midPrice.toLocaleString()}), but strong enough elsewhere to surface anyway.`);
+    reasons.push(`Above your stated budget (est. $${midPrice.toLocaleString()}), but strong enough elsewhere to show.`);
   }
   if (prefs.drivetrain === "AWD" && (v.drivetrain === "AWD" || v.drivetrain === "4WD" || v.awdAvailable)) {
     reasons.push("AWD available, matching your drivetrain preference.");
   }
-  for (const key of byContribution.slice(0, 3)) {
-    if (weights[key] < 0.03) continue; // don't cite factors the user didn't weight
-    reasons.push(`${SUBSCORE_LABELS[key]}: scores ${sv.subScores[key]}/100 among your candidates.`);
+  // Only cite factors the user weighted AND the car is actually good at.
+  for (const key of byContribution) {
+    if (reasons.length >= 4) break;
+    if (weights[key] < 0.05 || sv.subScores[key] < 55) continue;
+    reasons.push(`${SUBSCORE_LABELS[key]}: ${describeFactor(key, sv)}.`);
   }
 
   const tradeoffs: string[] = [];
-  const worst = byContribution[byContribution.length - 1];
-  if (sv.subScores[worst] < 55) {
-    tradeoffs.push(`${SUBSCORE_LABELS[worst]} is comparatively weak (${sv.subScores[worst]}/100) versus other matches.`);
+  const weighted = SUBSCORE_KEYS.filter((k) => weights[k] >= 0.05).sort((a, b) => sv.subScores[a] - sv.subScores[b]);
+  const weakest = weighted[0];
+  if (weakest && sv.subScores[weakest] < 40) {
+    tradeoffs.push(`${SUBSCORE_LABELS[weakest]} is a weak spot: ${describeFactor(weakest, sv)}.`);
   }
-  if (v.priceMax > prefs.budgetMax) {
+  if (v.priceMin > prefs.budgetMax) {
+    tradeoffs.push(`Starts above your budget ceiling ($${v.priceMin.toLocaleString()} base).`);
+  } else if (v.priceMax > prefs.budgetMax) {
     tradeoffs.push(`Top trims can run above your budget ceiling (up to $${v.priceMax.toLocaleString()}).`);
   }
 
@@ -488,11 +548,29 @@ export function explain(sv: ScoredVehicle, prefs: Preferences, weights: Record<k
   sv.tradeoffs = tradeoffs.slice(0, 2);
 }
 
+/** Points removed from the match score for cars priced above the budget ceiling:
+ * 0 at the ceiling, up to 25 at 35% over. Budget otherwise acts only as a filter,
+ * which let a $25k car outrank a $20k one for someone with a $20k budget. */
+export function budgetPenalty(v: Vehicle, prefs: Preferences): number {
+  if (prefs.budgetMax <= 0) return 0;
+  const mid = (v.priceMin + v.priceMax) / 2;
+  const over = (mid - prefs.budgetMax) / prefs.budgetMax;
+  return over <= 0 ? 0 : round1(clamp(over / 0.35, 0, 1) * 25);
+}
+
 export function recommend(all: Vehicle[], prefs: Preferences, topN = 8): RecommendResponse {
   const { candidates, relaxedConstraints } = applyHardFilters(all, prefs);
-  const scored = scoreCandidates(candidates, prefs);
+  const scored = scoreCandidates(candidates, prefs, all);
   const weights = buildWeights(prefs);
-  const ranked = rankByWeightedScore(scored, weights);
+  rankByWeightedScore(scored, weights);
+  for (const sv of scored) {
+    const penalty = budgetPenalty(sv.vehicle, prefs);
+    if (penalty > 0) {
+      sv.matchScore = round1(Math.max(0, sv.matchScore - penalty));
+      sv.hardFilterNotes.push(`Priced above your budget: -${penalty} points.`);
+    }
+  }
+  const ranked = scored.sort((a, b) => b.matchScore - a.matchScore);
   const top = ranked.slice(0, topN);
   for (const sv of top) explain(sv, prefs, weights);
 
