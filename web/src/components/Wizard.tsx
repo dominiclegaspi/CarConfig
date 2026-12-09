@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { RoadProgress } from "./RoadProgress";
+import { NumberField } from "./NumberField";
 import type { Preferences, PriorityKey } from "../types";
 import {
   PRIORITY_OPTIONS,
@@ -54,23 +55,11 @@ export function Wizard({ preferences, onChange, onComplete, onBack }: WizardProp
           <div className="budget-row">
             <label>
               Min
-              <input
-                type="number"
-                value={preferences.budgetMin}
-                min={0}
-                step={500}
-                onChange={(e) => set("budgetMin", Number(e.target.value))}
-              />
+              <NumberField value={preferences.budgetMin} min={0} step={500} onChange={(n) => set("budgetMin", n)} />
             </label>
             <label>
               Max
-              <input
-                type="number"
-                value={preferences.budgetMax}
-                min={0}
-                step={500}
-                onChange={(e) => set("budgetMax", Number(e.target.value))}
-              />
+              <NumberField value={preferences.budgetMax} min={0} step={500} onChange={(n) => set("budgetMax", n)} />
             </label>
           </div>
         </StepShell>
@@ -175,13 +164,7 @@ export function Wizard({ preferences, onChange, onComplete, onBack }: WizardProp
           <div className="spacer" />
           <label className="inline-label">
             Minimum seats needed
-            <input
-              type="number"
-              min={2}
-              max={9}
-              value={preferences.seatsMin}
-              onChange={(e) => set("seatsMin", Number(e.target.value))}
-            />
+            <NumberField value={preferences.seatsMin} min={2} max={9} onChange={(n) => set("seatsMin", n)} />
           </label>
         </StepShell>
       )}
@@ -209,14 +192,7 @@ export function Wizard({ preferences, onChange, onComplete, onBack }: WizardProp
             </label>
             <label>
               Search radius (mi)
-              <input
-                type="number"
-                min={10}
-                max={500}
-                step={10}
-                value={preferences.radiusMiles}
-                onChange={(e) => set("radiusMiles", Number(e.target.value))}
-              />
+              <NumberField value={preferences.radiusMiles} min={10} max={500} step={10} onChange={(n) => set("radiusMiles", n)} />
             </label>
           </div>
           <p className="hint">ZIP is optional but unlocks real search links to live inventory in your results.</p>
