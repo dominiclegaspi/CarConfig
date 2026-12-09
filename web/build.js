@@ -20,6 +20,7 @@ const options = {
   sourcemap: true,
   minify: !watch,
   loader: { ".tsx": "tsx", ".ts": "ts" },
+  external: ["/fonts/*"],
   logLevel: "info",
 };
 
