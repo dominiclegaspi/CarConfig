@@ -21,7 +21,7 @@ export function Landing({
 
         <div className="hero-cta">
           <button className="btn btn-primary" onClick={onStartWizard}>
-            &#9660; start &#9660;
+            start
           </button>
           <button className="hero-link" onClick={onStartChat}>
             or describe what you want in words
