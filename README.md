@@ -73,27 +73,29 @@ already a small pure-ish function; see "Migrating to Next.js" below.
 
 ## UI design system
 
-The frontend is styled as a retro arcade / outrun title screen. The rules
+The frontend is styled after a calm pixel-art dive game: deep navy, one cyan accent, thin borders. The rules
 are deliberately small so the whole app stays consistent:
 
 - **One typeface:** Jersey 15 (SIL OFL), self-hosted in `public/fonts/`,
   single weight. Chosen over Pixelify Sans because capital C and O were
   hard to tell apart at small sizes.
-- **One palette:** 13 colours defined as CSS variables at the top of
-  `web/src/styles.css`. The hero canvas (`HeroScene.tsx`) uses the same
-  hex values, so the animation and the chrome always match.
+- **One palette:** navy and cyan, defined as CSS variables at the top of
+  `web/src/styles.css`. Each hero scene (`HeroScene.tsx`) has its own
+  three-colour family and melts into the page background at the bottom edge.
 
   | Role | Variable | Hex |
   |------|----------|-----|
-  | Primary action | `--mag` | `#ff3d9a` |
-  | Selected / accent | `--yel` | `#ffd23f` |
-  | Links, good scores | `--cyan` | `#3de7ff` |
-  | Warning | `--org` | `#ff8a3d` |
-  | Panels | `--n1` / `--n2` / `--n3` | `#1d1040` / `#2a1659` / `#3d1f7a` |
-  | Background | `--ink` / `--void` | `#120a2a` / `#0a0618` |
+  | Primary action | `--mag` | `#4fd3ff` |
+  | Selected / accent | `--yel` | `#ffd68a` |
+  | Links, good scores | `--cyan` | `#7ee8ff` |
+  | Warning | `--org` | `#ffb36b` |
+  | Panels | `--n1` / `--n2` / `--n3` | `#0c1a2e` / `#112540` / `#1b3a5c` |
+  | Background | `--ink` / `--void` | `#08111f` / `#050a14` |
 
-- **Chrome rules:** square corners, 4px solid borders, hard offset shadows,
+- **Chrome rules:** square corners, 2px solid borders, hard offset shadows,
   no gradients, blur or emoji.
+- **Question progress:** `RoadProgress.tsx` drives a small car along a road,
+  one step further with each answered question, to a finish line on the last.
 - **Landing animation:** `HeroScene.tsx` draws four looping scenes into a
   low-resolution canvas with whole-pixel rectangles, then scales it up with
   `image-rendering: pixelated`. Sky bands are joined with Bayer dithering and
