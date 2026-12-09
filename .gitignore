@@ -1,0 +1,9 @@
+node_modules/
+data/carfinder.db
+public/main.js
+public/main.js.map
+public/main.css
+public/main.css.map
+*.log
+.DS_Store
+.env
