@@ -12,24 +12,22 @@ export function Landing({
       <HeroScene />
 
       <div className="hero-content">
-        <p className="hero-eyebrow">Explainable vehicle recommendation engine</p>
-        <h1>Find the car that actually fits you.</h1>
-        <p className="hero-lede">
-          Answer a few questions — or just describe what you want — and a weighted-scoring engine ranks real
-          vehicles against your priorities, with the exact reasoning behind every match and live listings near you.
-        </p>
-        <div className="hero-actions">
-          <button className="btn btn-primary" onClick={onStartWizard}>
-            Answer guided questions
-          </button>
-          <button className="btn btn-secondary" onClick={onStartChat}>
-            Describe what you want
-          </button>
+        <h1>
+          pick a car by what <em>you</em> need.
+        </h1>
+        <div className="hero-body">
+          <p className="hero-lede">
+            tell us your budget, how you drive and what matters. we score 150 cars against it and show the math.
+          </p>
+          <div className="hero-actions">
+            <button className="btn btn-primary" onClick={onStartWizard}>
+              answer questions
+            </button>
+            <button className="btn btn-secondary" onClick={onStartChat}>
+              describe it in words
+            </button>
+          </div>
         </div>
-        <p className="hero-footnote">
-          <b>150</b> current-generation vehicles &middot; no account, no tracking, nothing sent to a paid API by
-          default
-        </p>
       </div>
     </div>
   );
