@@ -282,34 +282,17 @@ function building(ctx: Ctx, x: number, baseY: number, w: number, hgt: number, bo
   }
 }
 
-// ---------------------------------------------------------------- cars (hand-built pixel polygons)
-// Coordinates are in sprite pixels: x runs rear to front, y runs up from the
-// ground. Sprites are authored at 2x the old size so there is room for real
-// detail: three-tone body shading, glass with pillars and reflections,
-// bumpers, mirrors, door handles and spoked wheels. They are never scaled at
-// draw time, so every pixel stays square.
+// ---------------------------------------------------------------- cars
+// Side-profile sprites. Each silhouette is a short list of control points that
+// is rounded with Chaikin subdivision, then filled with a stepped tonal ramp
+// (roof, belt-line highlight, flank, shadowed sill), outlined, and fitted with
+// glass, panel lines, mirrors, lights and spoked wheels. Everything is plain
+// whole-pixel fills, so edges stay crisp. Coordinates are sprite units: x runs
+// rear to front, y runs up from the ground; `k` scales the whole sprite.
 type CarType = "roadster" | "truck" | "coupe" | "gt";
-
-interface CarSpec {
-  L: number;
-  wr: number;
-  wx: [number, number];
-  body: Pt[];
-  top: Pt[]; // roofline, for the highlight
-  glass: Pt[];
-  pillar: number; // x of the B-pillar, 0 for none
-  mirror: [number, number];
-  door: [number, number]; // door seam x, handle x
-  headY: number;
-  tailY: number;
-  sill: number; // height of the dark sill band
-}
 
 interface CarCol {
   body: string;
-  mid: string;
-  shade: string;
-  hi: string;
   glass: string;
   rim: string;
   tire: string;
@@ -319,161 +302,228 @@ interface CarCol {
   skin: string;
 }
 
-const dbl = (p: Pt[]): Pt[] => p.map(([x, y]) => [x * 2, y * 2]);
+function hexRgb(h: string): [number, number, number] {
+  const n = parseInt(h.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function mix(a: string, b: string, t: number): string {
+  const [r1, g1, b1] = hexRgb(a);
+  const [r2, g2, b2] = hexRgb(b);
+  const f = (x: number, y: number) => Math.round(x + (y - x) * t).toString(16).padStart(2, "0");
+  return `#${f(r1, r2)}${f(g1, g2)}${f(b1, b2)}`;
+}
 
-const CARS: Record<CarType, CarSpec> = {
-  roadster: {
-    L: 124,
-    wr: 10,
-    wx: [24, 98],
-    body: dbl([[0, 4], [0, 10], [3, 11], [20, 11], [24, 14], [29, 17], [31, 17], [33, 13], [48, 12], [58, 10], [62, 8], [62, 4]]),
-    top: dbl([[3, 11], [20, 11], [24, 14], [29, 17], [31, 17]]),
-    glass: dbl([[25, 14], [29, 16], [30, 14]]),
-    pillar: 0,
-    mirror: [62, 28],
-    door: [66, 74],
-    headY: 16,
-    tailY: 16,
-    sill: 8,
-  },
-  truck: {
-    L: 148,
-    wr: 12,
-    wx: [26, 118],
-    body: dbl([[0, 6], [0, 16], [31, 16], [32, 27], [36, 29], [48, 29], [54, 20], [58, 17], [70, 15], [74, 12], [74, 6]]),
-    top: dbl([[0, 16], [31, 16], [32, 27], [36, 29], [48, 29], [54, 20], [58, 17], [70, 15]]),
-    glass: dbl([[34, 26], [37, 28], [47, 28], [52, 21], [34, 21]]),
-    pillar: 84,
-    mirror: [104, 40],
-    door: [76, 92],
-    headY: 22,
-    tailY: 22,
-    sill: 10,
-  },
+function chaikin(pts: Pt[], iters = 2): Pt[] {
+  let p = pts;
+  for (let it = 0; it < iters; it++) {
+    const out: Pt[] = [];
+    for (let i = 0; i < p.length; i++) {
+      const a = p[i];
+      const b = p[(i + 1) % p.length];
+      out.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25]);
+      out.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]);
+    }
+    p = out;
+  }
+  return p;
+}
+
+interface CarSpec {
+  L: number;
+  body: Pt[];
+  glass: Pt[];
+  belt: number; // height of the shoulder / belt line
+  wheels: [number, number][]; // x, radius
+  pillar: number; // x of the B-pillar, 0 for none
+  doors: [number, number][]; // seam top x, bottom x
+  handle: number;
+  mirror: [number, number];
+  head: [number, number]; // x, y of headlight
+  tailY: number;
+}
+
+const rawCars: Record<CarType, CarSpec> = {
   coupe: {
-    L: 128,
-    wr: 10,
-    wx: [26, 100],
-    body: dbl([[0, 4], [0, 10], [3, 12], [15, 13], [21, 18], [28, 21], [40, 21], [47, 17], [53, 13], [61, 11], [64, 9], [64, 4]]),
-    top: dbl([[3, 12], [15, 13], [21, 18], [28, 21], [40, 21], [47, 17], [53, 13], [61, 11]]),
-    glass: dbl([[24, 17], [28, 19], [39, 19], [44, 16], [46, 14], [26, 14]]),
-    pillar: 68,
-    mirror: [88, 28],
-    door: [60, 80],
-    headY: 15,
-    tailY: 15,
-    sill: 8,
+    L: 220,
+    body: [[3, 16], [0, 28], [4, 42], [22, 47], [58, 49], [84, 74], [100, 80], [140, 81], [166, 66], [186, 54], [208, 48], [219, 36], [219, 22], [212, 14], [196, 13], [30, 13]],
+    glass: [[88, 53], [100, 76], [138, 77], [160, 62], [174, 53]],
+    belt: 52,
+    wheels: [[46, 19], [172, 19]],
+    pillar: 126,
+    doors: [[84, 80], [112, 134]],
+    handle: 116,
+    mirror: [166, 62],
+    head: [206, 36],
+    tailY: 34,
   },
   gt: {
-    L: 140,
-    wr: 10,
-    wx: [28, 110],
-    body: dbl([[0, 4], [0, 10], [4, 12], [26, 13], [32, 17], [40, 19], [52, 18], [58, 14], [66, 12], [70, 9], [70, 4]]),
-    top: dbl([[4, 12], [26, 13], [32, 17], [40, 19], [52, 18], [58, 14], [66, 12]]),
-    glass: dbl([[33, 16], [40, 18], [51, 17], [55, 14], [35, 14]]),
-    pillar: 86,
-    mirror: [108, 27],
-    door: [70, 92],
-    headY: 15,
-    tailY: 15,
-    sill: 8,
+    L: 240,
+    body: [[3, 15], [0, 26], [3, 38], [18, 45], [62, 49], [104, 66], [132, 75], [172, 74], [200, 58], [228, 48], [239, 36], [238, 20], [230, 13], [210, 12], [30, 12]],
+    glass: [[108, 53], [134, 72], [170, 71], [194, 55]],
+    belt: 52,
+    wheels: [[52, 20], [190, 20]],
+    pillar: 152,
+    doors: [[104, 62], [136, 160]],
+    handle: 138,
+    mirror: [184, 63],
+    head: [227, 34],
+    tailY: 36,
+  },
+  roadster: {
+    L: 212,
+    body: [[4, 16], [0, 28], [4, 40], [30, 44], [98, 47], [112, 63], [123, 66], [133, 48], [170, 45], [200, 38], [211, 28], [209, 18], [202, 13], [188, 12], [24, 12]],
+    glass: [[111, 49], [122, 64], [130, 49]],
+    belt: 46,
+    wheels: [[44, 18], [166, 18]],
+    pillar: 0,
+    doors: [[100, 96], [144, 150]],
+    handle: 128,
+    mirror: [122, 60],
+    head: [199, 33],
+    tailY: 32,
+  },
+  truck: {
+    L: 252,
+    body: [[0, 22], [0, 58], [8, 61], [100, 61], [106, 62], [112, 92], [124, 100], [168, 100], [186, 84], [198, 66], [234, 62], [250, 52], [251, 30], [244, 15], [228, 14], [20, 14]],
+    glass: [[116, 66], [122, 95], [166, 95], [184, 78], [186, 66]],
+    belt: 62,
+    wheels: [[48, 23], [204, 23]],
+    pillar: 146,
+    doors: [[112, 116], [172, 170]],
+    handle: 150,
+    mirror: [186, 80],
+    head: [238, 44],
+    tailY: 44,
   },
 };
 
-function drawCar(ctx: Ctx, type: CarType, col: CarCol, x: number, y: number, spin: number, bob: number) {
+const CARS = {} as Record<CarType, CarSpec>;
+(Object.keys(rawCars) as CarType[]).forEach((k) => {
+  CARS[k] = { ...rawCars[k], body: chaikin(rawCars[k].body), glass: chaikin(rawCars[k].glass, 1) };
+});
+
+function drawCar(ctx: Ctx, type: CarType, col: CarCol, cx: number, gy: number, spin: number, bob: number, k: number) {
   const s = CARS[type];
-  y = y - bob;
-  const T = (p: Pt): Pt => [x + p[0], y - p[1]];
-  const top = Math.max(...s.body.map((p) => p[1]));
+  const x0 = Math.round(cx - (s.L * k) / 2);
+  const y0 = gy - bob;
+  const T = (p: Pt): Pt => [x0 + p[0] * k, y0 - p[1] * k];
+  const U = (v: number) => Math.max(1, Math.round(v * k));
 
-  // soft ground shadow
-  rect(ctx, x + 6, y + bob, s.L - 12, 2, col.tire);
-  rect(ctx, x + 14, y + bob + 2, s.L - 28, 1, col.tire);
+  const t0 = mix(col.body, "#ffffff", 0.45); // belt-line highlight
+  const t1 = mix(col.body, "#ffffff", 0.18); // roof and pillars
+  const t2 = col.body;
+  const t3 = mix(col.body, "#000000", 0.22);
+  const t4 = mix(col.body, "#000000", 0.42);
+  const line0 = mix(col.body, "#000000", 0.72);
 
-  // body in three tones: dark sill, mid lower panel, lit upper panel
-  const clipBody = (fromY: number, toY: number, c: string) => {
+  // shadow under the car
+  rect(ctx, x0 + 6 * k, y0 + 1, (s.L - 12) * k, 2, mix(GROUND, "#000000", 0.5));
+
+  // paint: stepped tonal bands inside the silhouette
+  const body = s.body.map(T);
+  const band = (hiU: number, loU: number, c: string) => {
+    const yTop = Math.round(y0 - hiU * k);
+    const yBot = Math.round(y0 - loU * k);
+    if (yBot <= yTop) return;
     ctx.save();
     ctx.beginPath();
-    ctx.rect(0, y - toY, 4000, toY - fromY);
+    ctx.rect(0, yTop, 4000, yBot - yTop);
     ctx.clip();
-    poly(ctx, s.body.map(T), c);
+    poly(ctx, body, c);
     ctx.restore();
   };
-  poly(ctx, s.body.map(T), col.shade);
-  clipBody(s.sill + 4, top + 4, col.mid);
-  clipBody(s.sill + 12, top + 4, col.body);
+  const b = s.belt;
+  band(400, b + 4, t1);
+  band(b + 4, b - 1, t0);
+  band(b - 1, b - 14, t2);
+  band(b - 14, b - 26, t3);
+  band(b - 26, -10, t4);
 
-  // roofline highlight and a long reflection streak down the flank
-  for (let i = 0; i < s.top.length - 1; i++) {
-    const a = T(s.top[i]);
-    const b = T(s.top[i + 1]);
-    line(ctx, a[0], a[1] + 1, b[0], b[1] + 1, col.hi, 2);
-  }
-  rect(ctx, x + s.door[0] - 18, y - s.sill - 22, s.L * 0.5, 2, col.hi);
-
-  // glass with a diagonal reflection, optional B-pillar
-  poly(ctx, s.glass.map(T), col.glass);
-  const g = s.glass.map(T);
-  const gx = g.map((p) => p[0]);
-  const gy = g.map((p) => p[1]);
-  const midX = (Math.min(...gx) + Math.max(...gx)) / 2;
-  const topY = Math.min(...gy);
-  line(ctx, midX - 6, topY + 3, midX + 2, topY + 9, col.glint, 2);
-  if (s.pillar) rect(ctx, x + s.pillar, topY, 3, Math.max(...gy) - topY, col.body);
-  for (let i = 0; i < g.length; i++) {
-    const n = g[(i + 1) % g.length];
-    line(ctx, g[i][0], g[i][1], n[0], n[1], col.shade);
+  // glass: dark top, brighter lower half, diagonal reflections
+  const sky = "#8fd0f0";
+  const glass = s.glass.map(T);
+  poly(ctx, glass, col.glass);
+  const gTop = Math.min(...glass.map((p) => p[1]));
+  const gBot = Math.max(...glass.map((p) => p[1]));
+  const gl = Math.min(...glass.map((p) => p[0]));
+  const gr = Math.max(...glass.map((p) => p[0]));
+  const gMid = Math.round((gTop + gBot) / 2);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, gMid, 4000, gBot - gMid + 1);
+  ctx.clip();
+  poly(ctx, glass, mix(col.glass, sky, 0.3));
+  ctx.restore();
+  const refl = mix(col.glass, sky, 0.7);
+  line(ctx, gl + (gr - gl) * 0.3, gBot, gl + (gr - gl) * 0.3 + (gBot - gTop) * 0.7, gTop, refl, 2);
+  line(ctx, gl + (gr - gl) * 0.5, gBot, gl + (gr - gl) * 0.5 + (gBot - gTop) * 0.7, gTop, refl, 1);
+  if (s.pillar) rect(ctx, x0 + s.pillar * k, gTop, U(4), gBot - gTop + 1, t1);
+  for (let i = 0; i < glass.length; i++) {
+    const n = glass[(i + 1) % glass.length];
+    line(ctx, glass[i][0], glass[i][1], n[0], n[1], line0);
   }
 
   // type-specific parts
   if (type === "roadster") {
-    disc(ctx, x + 76, y - 32, 4, col.skin); // driver
-    rect(ctx, x + 70, y - 28, 12, 6, col.shade);
+    disc(ctx, x0 + 118 * k, y0 - 60 * k, U(6), col.skin); // driver
+    rect(ctx, x0 + 108 * k, y0 - 52 * k, U(14), U(6), mix(col.body, "#000000", 0.6)); // headrest
   }
   if (type === "truck") {
-    rect(ctx, x + 2, y - 34, 58, 2, col.shade); // bed rail
-    rect(ctx, x + 2, y - 33, 58, 1, col.hi);
-    rect(ctx, x + 76, y - 62, 12, 2, col.head); // cab roof lights
-    rect(ctx, x + 144, y - 18, 4, 4, col.tire); // front bumper
+    rect(ctx, x0 + 8 * k, y0 - 62 * k, U(94), U(3), t0); // bed rail
+    rect(ctx, x0 + 6 * k, y0 - 56 * k, U(96), U(3), t4); // bed shadow line
+    rect(ctx, x0 + 120 * k, y0 - 104 * k, U(40), U(3), col.head); // roof lights
   }
   if (type === "gt" || type === "coupe") {
-    const sp = type === "gt" ? 26 : 24;
-    rect(ctx, x, y - sp - 4, 14, 3, col.shade); // spoiler wing
-    rect(ctx, x + 4, y - sp - 1, 2, 5, col.shade);
-    rect(ctx, x + 1, y - sp - 4, 12, 1, col.hi);
+    const wy = type === "gt" ? 58 : 54;
+    rect(ctx, x0 + 2 * k, y0 - (wy + 3) * k, U(30), U(4), t3); // wing
+    rect(ctx, x0 + 2 * k, y0 - (wy + 3) * k, U(30), U(1), t0);
+    rect(ctx, x0 + 8 * k, y0 - wy * k, U(3), U(8), t4); // stalks
+    rect(ctx, x0 + 24 * k, y0 - wy * k, U(3), U(8), t4);
   }
 
-  // mirror, door seam and handle, sill line
-  rect(ctx, x + s.mirror[0], y - s.mirror[1], 6, 4, col.shade);
-  rect(ctx, x + s.mirror[0] + 1, y - s.mirror[1], 4, 1, col.hi);
-  rect(ctx, x + s.door[0], y - s.sill - 22, 1, 16, col.shade);
-  rect(ctx, x + s.door[1], y - s.sill - 20, 8, 2, col.hi);
-  rect(ctx, x + 20, y - s.sill - 4, s.L - 40, 2, col.tire);
+  // panel lines, handle, mirror
+  for (const [xt, xb] of s.doors) line(ctx, x0 + xt * k, y0 - (b - 2) * k, x0 + xb * k, y0 - 15 * k, t4);
+  rect(ctx, x0 + s.handle * k, y0 - (b - 9) * k, U(9), U(2), t0);
+  rect(ctx, x0 + s.mirror[0] * k, y0 - s.mirror[1] * k, U(9), U(6), t3);
+  rect(ctx, x0 + s.mirror[0] * k, y0 - s.mirror[1] * k, U(9), U(1), t0);
+  rect(ctx, x0 + 20 * k, y0 - 24 * k, (s.L - 44) * k, U(2), t4); // sill
 
-  // bumpers
-  rect(ctx, x, y - 10, 4, 6, col.tire);
-  rect(ctx, x + s.L - 4, y - 10, 4, 6, col.tire);
+  // body outline
+  for (let i = 0; i < body.length; i++) {
+    const n = body[(i + 1) % body.length];
+    line(ctx, body[i][0], body[i][1], n[0], n[1], line0);
+  }
 
-  // wheels: arch, tyre, rim, hub and five rotating spokes
-  for (const wxp of s.wx) {
-    const cx = x + wxp;
-    const cy = y - s.wr;
-    disc(ctx, cx, cy, s.wr + 3, col.tire);
-    disc(ctx, cx, cy, s.wr, col.tire);
-    disc(ctx, cx, cy, s.wr - 3, col.rim);
-    disc(ctx, cx, cy, s.wr - 6, col.tire);
-    for (let k = 0; k < 5; k++) {
-      const a = spin + (k * Math.PI * 2) / 5;
-      line(ctx, cx, cy, cx + Math.cos(a) * (s.wr - 3), cy + Math.sin(a) * (s.wr - 3), col.rim, 2);
+  // bumpers, lights, exhaust
+  rect(ctx, x0, y0 - 22 * k, U(5), U(10), line0);
+  rect(ctx, x0 + (s.L - 6) * k, y0 - 22 * k, U(6), U(10), line0);
+  rect(ctx, x0 + (s.head[0] - 4) * k, y0 - (s.head[1] + 8) * k, U(14), U(9), col.head);
+  rect(ctx, x0 + (s.head[0] + 6) * k, y0 - (s.head[1] + 8) * k, U(4), U(4), col.glint);
+  rect(ctx, x0 + (s.head[0] - 4) * k, y0 - (s.head[1] - 2) * k, U(16), U(4), line0); // grille
+  rect(ctx, x0 + 1 * k, y0 - (s.tailY + 6) * k, U(7), U(8), col.tail);
+  rect(ctx, x0 + 1 * k, y0 - (s.tailY + 6) * k, U(7), U(2), mix(col.tail, "#ffffff", 0.4));
+  rect(ctx, x0 - 2 * k, y0 - 20 * k, U(6), U(4), "#6c6c78"); // exhaust
+
+  // wheels: arch shadow, tyre, rim with five rotating spokes
+  for (const [wx, wr] of s.wheels) {
+    const cxp = x0 + wx * k;
+    const cyp = y0 - wr * k;
+    const r = Math.max(4, Math.round(wr * k));
+    disc(ctx, cxp, cyp, r + U(5), line0);
+    disc(ctx, cxp, cyp, r, col.tire);
+    disc(ctx, cxp, cyp, Math.round(r * 0.74), mix(col.rim, "#000000", 0.45));
+    disc(ctx, cxp, cyp, Math.round(r * 0.66), col.rim);
+    disc(ctx, cxp, cyp, Math.round(r * 0.42), mix(col.rim, "#000000", 0.55));
+    for (let n = 0; n < 5; n++) {
+      const a = spin + (n * Math.PI * 2) / 5;
+      line(ctx, cxp, cyp, cxp + Math.cos(a) * r * 0.66, cyp + Math.sin(a) * r * 0.66, col.rim, 2);
     }
-    disc(ctx, cx, cy, 2, col.glint);
+    disc(ctx, cxp, cyp, Math.max(2, Math.round(r * 0.18)), col.glint);
   }
-
-  // lights
-  rect(ctx, x + s.L - 6, y - s.headY - 5, 6, 5, col.head);
-  rect(ctx, x + s.L - 3, y - s.headY - 5, 3, 2, col.glint);
-  rect(ctx, x, y - s.tailY - 6, 4, 6, col.tail);
 }
+
+// one scale for every car so a sprite never outgrows a narrow screen
+const carScale = (w: number) => Math.min(1, Math.max(0.45, (w * 0.34) / 220));
 
 // ---------------------------------------------------------------- road
 function road(ctx: Ctx, w: number, h: number, gy: number, rh: number, asphalt: string, edge: string, dash: string, scroll: number) {
@@ -552,7 +602,7 @@ function makeCoastal(): Scene {
       each(w + 60, 120, t * 0.7, (x, i) => palm(ctx, x, gy + 1, Math.round(gy * (0.4 + hash(i) * 0.25)), t, i, COAST.palm));
 
       road(ctx, w, h, gy + 2, rh, COAST.road, COAST.sand, COAST.dash, t * 3);
-      drawCar(ctx, "roadster", COAST.car, lay.carX - CARS.roadster.L / 2, lay.carY, t * 0.55, bobOf(t));
+      drawCar(ctx, "roadster", COAST.car, lay.carX, lay.carY, t * 0.55, bobOf(t), carScale(w));
     },
   };
 }
@@ -616,7 +666,7 @@ function makeTrail(): Scene {
       road(ctx, w, h, gy + 3, rh, TRAIL.road, TRAIL.dust, TRAIL.dash, t * 3.4);
 
       // dust kicked up behind the rear wheel
-      if (t % 3 === 0) dust.push({ x: lay.carX - CARS.truck.L / 2 + 12, y: lay.carY - 6, life: 0 });
+      if (t % 3 === 0) dust.push({ x: lay.carX - (CARS.truck.L * carScale(w)) / 2 + 8, y: lay.carY - 8, life: 0 });
       for (let i = dust.length - 1; i >= 0; i--) {
         const d = dust[i];
         d.life++;
@@ -630,7 +680,7 @@ function makeTrail(): Scene {
         rect(ctx, d.x, d.y - s, s, s, d.life < 6 ? TRAIL.puffs[0] : d.life < 12 ? TRAIL.puffs[1] : TRAIL.puffs[2]);
       }
 
-      drawCar(ctx, "truck", TRAIL.car, lay.carX - CARS.truck.L / 2, lay.carY, t * 0.5, bobOf(t, 2));
+      drawCar(ctx, "truck", TRAIL.car, lay.carX, lay.carY, t * 0.5, bobOf(t, 2), carScale(w));
     },
   };
 }
@@ -690,7 +740,7 @@ function makeAlpine(): Scene {
       road(ctx, w, h, gy + 4, rh, ALPINE.road, ALPINE.edge, ALPINE.dash, t * 3.6);
 
       // tire smoke while drifting
-      if (t % 2 === 0) smoke.push({ x: lay.carX - CARS.coupe.L / 2 + 14, y: lay.carY - 4, life: 0 });
+      if (t % 2 === 0) smoke.push({ x: lay.carX - (CARS.coupe.L * carScale(w)) / 2 + 8, y: lay.carY - 6, life: 0 });
       for (let i = smoke.length - 1; i >= 0; i--) {
         const p = smoke[i];
         p.life++;
@@ -704,7 +754,7 @@ function makeAlpine(): Scene {
         disc(ctx, p.x, p.y - r, r, p.life < 8 ? ALPINE.smoke[0] : p.life < 16 ? ALPINE.smoke[1] : ALPINE.smoke[2]);
       }
 
-      drawCar(ctx, "coupe", ALPINE.car, lay.carX - CARS.coupe.L / 2, lay.carY, t * 0.6, bobOf(t));
+      drawCar(ctx, "coupe", ALPINE.car, lay.carX, lay.carY, t * 0.6, bobOf(t), carScale(w));
     },
   };
 }
@@ -722,7 +772,7 @@ const NIGHT = {
   road: "#0a0618",
   dash: "#3d1f7a",
   rain: "#6b2fb0",
-  car: { body: "#2a1659", mid: "#1d1040", shade: "#120a2a", hi: "#9b3fc8", glass: "#0a0618", rim: "#3de7ff", tire: "#0a0618", glint: "#3de7ff", head: "#ff7ab8", tail: "#ff3d9a", skin: "#ff7ab8" },
+  car: { body: "#5b34b0", mid: "#1d1040", shade: "#120a2a", hi: "#9b3fc8", glass: "#0a0618", rim: "#3de7ff", tire: "#0a0618", glint: "#3de7ff", head: "#ff7ab8", tail: "#ff3d9a", skin: "#ff7ab8" },
 };
 
 function makeNight(): Scene {
@@ -753,7 +803,7 @@ function makeNight(): Scene {
         }
       });
 
-      drawCar(ctx, "gt", NIGHT.car, lay.carX - CARS.gt.L / 2, lay.carY, t * 0.6, bobOf(t));
+      drawCar(ctx, "gt", NIGHT.car, lay.carX, lay.carY, t * 0.6, bobOf(t), carScale(w));
 
       // rain
       for (const d of drops) {
@@ -801,7 +851,7 @@ export function HeroScene() {
       const cssW = Math.max(1, Math.round(box.width));
       const cssH = Math.max(1, Math.round(box.height));
       // integer upscale factor so every logical pixel is the same square size
-      const S = Math.max(2, Math.min(4, Math.floor(cssH / 250)));
+      const S = Math.max(2, Math.min(4, Math.floor(cssH / 360)));
       const w = Math.ceil(cssW / S);
       const h = Math.ceil(cssH / S);
       const lay = layoutFor(w, h, cssW);
