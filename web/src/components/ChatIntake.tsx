@@ -59,7 +59,7 @@ export function ChatIntake({ preferences, onChange, onFineTune, onSeeMatches, on
             )}
           </div>
         ))}
-        {loading && <div className="chat-bubble assistant loading">thinking…</div>}
+        {loading && <div className="chat-bubble assistant loading">thinking</div>}
       </div>
 
       <form

@@ -43,11 +43,13 @@ export function Wizard({ preferences, onChange, onComplete, onBack }: WizardProp
 
   return (
     <div className="wizard">
-      <div className="wizard-progress">
-        <div className="wizard-progress-fill" style={{ width: `${((step + 1) / TOTAL_STEPS) * 100}%` }} />
+      <div className="wizard-progress" role="progressbar" aria-valuemin={1} aria-valuemax={TOTAL_STEPS} aria-valuenow={step + 1}>
+        {Array.from({ length: TOTAL_STEPS }, (_, i) => (
+          <i key={i} className={i <= step ? "on" : ""} />
+        ))}
       </div>
       <p className="wizard-step-count">
-        Step {step + 1} of {TOTAL_STEPS}
+        Step {step + 1} / {TOTAL_STEPS}
       </p>
 
       {step === 0 && (
